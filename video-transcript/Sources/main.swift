@@ -156,7 +156,9 @@ func main() throws {
     if options["--link"] != nil && link == nil { throw Failure("请提供 B 站或 YouTube 单条视频的完整地址。") }
     let language = options["--lang"] ?? "auto"
     guard ["auto", "zh", "en", "ja", "ko"].contains(language) else { throw Failure(usage) }
-    let root = path("--output") ?? library
+    // standardizedFileURL strips /private only after the directory exists.
+    // Use a stable absolute path before and after the first write.
+    let root = options["--output"].map { URL(fileURLWithPath: $0, isDirectory: true).absoluteURL } ?? library
     let file = path("--file")
     let key = try identity(link, file)
     let dot = options["--dot"] != nil

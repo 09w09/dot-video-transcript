@@ -46,3 +46,9 @@ for model in empty.bin invalid.bin /dev/null "$tmp"; do
     grep -q '模型不可用' result
 done
 print 'Passed explicit input precedence and model preflight.'
+
+# The physical spelling can start with /private when the output folder is new.
+out="${tmp:A}/new folder"
+one=$("$cli" --dot --offline --file hidden.srt --output "$out")
+two=$("$cli" --dot --offline --file hidden.srt --output "$out")
+[[ "$one" == "$two" && -s "$one" ]]
