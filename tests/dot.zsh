@@ -63,3 +63,13 @@ for mode in --agent --dot; do
     [[ $(<result) -ef $(plutil -extract txt raw -o - fresh.json) ]]
 done
 print 'Passed shared cache across JSON, --agent and --dot.'
+
+# Path-only handoff must also surface transcript quality warnings on stderr,
+# both when creating a document and when retrieving a cached one.
+printf 'Repeated sentence.\nRepeated sentence.\nRepeated sentence.\nRepeated sentence.\n' > repetition.txt
+for mode in --agent --dot; do
+    "$cli" "$mode" --offline --file repetition.txt --output quality-library > result 2> errors
+    [[ $(wc -l < result) -eq 1 && -s "$(cat result)" ]]
+    grep -Fq '连续重复' errors
+done
+print 'Passed agent quality warning and cached warning.'

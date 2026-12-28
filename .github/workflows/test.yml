@@ -1,9 +1,21 @@
-name: macOS offline tests
-on: [push, pull_request]
+name: macOS transcript tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      bilibili_url:
+        description: Short public Bilibili video you have permission to process
+        required: true
+        type: string
+      youtube_url:
+        description: Short public YouTube video you have permission to process
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
-  test:
+  offline:
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -12,3 +24,29 @@ jobs:
           persist-credentials: false
       - name: Install in an isolated directory and test local transcripts
         run: zsh tests/install.zsh
+  routing:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install and validate audio-processing dependencies
+        run: zsh setup.zsh
+      - name: Real FFmpeg and Whisper with controlled download responses
+        run: zsh tests/routing.zsh
+  online:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install and validate audio-processing dependencies
+        run: zsh setup.zsh
+      - name: Real platform smoke test using authorized video URLs
+        env:
+          BILIBILI_URL: ${{ inputs.bilibili_url }}
+          YOUTUBE_URL: ${{ inputs.youtube_url }}
+        run: zsh tests/online.zsh "$BILIBILI_URL" "$YOUTUBE_URL"

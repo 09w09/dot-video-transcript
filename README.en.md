@@ -1,5 +1,7 @@
 # Video Transcript for macOS
 
+[Download the latest release](https://github.com/09w09/video-transcript/releases/latest) · [Automated tests](https://github.com/09w09/video-transcript/actions)
+
 [中文](README.md) · [CLI guide in Chinese](docs/cli.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
 Turn a single Bilibili or YouTube link, a local recording or a subtitle file into a searchable transcript. Ask Codex or Claude Code questions with timestamps, or use the command line independently.
@@ -36,7 +38,7 @@ From the extracted folder, choose one command. For an offline build replace `--s
 | Standalone CLI | `zsh install.command --target cli --setup` |
 | Other [Agent Skills](https://agentskills.io/specification) hosts | `zsh install.command --skills-dir "$HOME/other-host/skills" --setup` (replace the parent directory) |
 
-For the standalone CLI, run `~/.local/bin/read-video --file examples/demo.srt`. The default output is JSON. For online videos it tries platform captions first. Use `--agent` (legacy alias `--dot`) to print only the TXT path and fetch audio directly when a download is needed. All modes share the cache. For more options use `~/.local/bin/read-video --help`.
+For the standalone CLI, run `~/.local/bin/read-video --file examples/demo.srt`. The default output is JSON. For online videos it tries platform captions first. Use `--agent` (legacy alias `--dot`) to print only the TXT path on stdout and fetch audio directly when a download is needed. Transcript quality warnings are printed to stderr, including on cache hits; a warning does not itself mean transcription failed. All modes share the cache. For more options use `~/.local/bin/read-video --help`.
 
 ## Privacy and limitations
 

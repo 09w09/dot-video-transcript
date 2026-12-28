@@ -1,5 +1,7 @@
 # Video Transcript · Mac 视频逐字稿
 
+[下载稳定版本](https://github.com/09w09/video-transcript/releases/latest) · [自动化测试](https://github.com/09w09/video-transcript/actions)
+
 把 B 站、YouTube 单条视频、本地录音或字幕转成可检索的逐字稿。可以在 Codex、Claude Code 等助手里按时间码追问，也可以单独在终端使用。
 
 [English](README.en.md) · [命令行与故障排查](docs/cli.md) · [开发与测试](CONTRIBUTING.md) · [MIT](LICENSE)
@@ -51,7 +53,7 @@
 ~/.local/bin/read-video --file examples/demo.srt
 ```
 
-默认返回 JSON，`txt` 是逐字稿路径。加 `--agent` 只输出 TXT 绝对路径，兼容原来的 `--dot`。更多示例见[命令行指南](docs/cli.md)。
+默认返回 JSON，`txt` 是逐字稿路径。加 `--agent` 只向标准输出写 TXT 绝对路径，质量警告写标准错误，兼容原来的 `--dot`。更多示例见[命令行指南](docs/cli.md)。
 
 ## 文件与隐私
 

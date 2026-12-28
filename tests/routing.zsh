@@ -33,7 +33,11 @@ case " $* " in
   *" --no-simulate --print after_move:"*)
     echo direct >> "$root/calls"
     cp "$root/jfk.wav" clip.wav
-    echo '{"title":"Single command","duration":11}' ;;
+    if [ -f "$root/long-duration" ]; then
+      echo '{"title":"Single command","duration":60}'
+    else
+      echo '{"title":"Single command","duration":11}'
+    fi ;;
   *" --format bestaudio"*)
     echo audio >> "$root/calls"
     cp "$root/jfk.wav" clip.wav ;;
@@ -95,3 +99,17 @@ cmp expected calls
 txt=$(<recovered)
 grep -qi 'country' "$txt"
 print 'Passed single audio fetch, silent --agent/--dot handoff, cache and archived audio recovery.'
+
+
+# A partial audio track must be visible to the caller, including on cache hits.
+touch "$tmp/long-duration"
+./read-video --agent --link "https://www.bilibili.com/video/BV1aBC23De45" --lang en --output "$tmp/partial" > handoff 2> session.log
+echo direct >> expected
+cmp expected calls
+[[ $(wc -l < handoff) -eq 1 && -s "$(cat handoff)" ]]
+grep -Fq '解码音轨短于视频' session.log
+./read-video --agent --offline --link "https://www.bilibili.com/video/BV1aBC23De45" --output "$tmp/partial" > cached 2> session.log
+cmp handoff cached
+cmp expected calls
+grep -Fq '解码音轨短于视频' session.log
+print 'Passed incomplete audio warning and cached warning.'

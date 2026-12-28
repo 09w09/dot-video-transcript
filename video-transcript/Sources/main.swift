@@ -11,7 +11,7 @@ let usage = """
     默认优先尝试平台字幕，向标准输出写入 JSON，进度和错误写入标准错误。
 
     选项
-      --agent        只输出 TXT 绝对路径，联网时直接取音轨听写。兼容旧参数 --dot。
+      --agent        只向标准输出写 TXT 路径，质量警告写标准错误，联网时直接取音轨。兼容 --dot。
       --offline      禁止联网
       --transcribe   跳过文稿和字幕，优先用归档音频重新听写
       --folder 目录   本地字幕搜索目录（默认当前目录）
@@ -59,7 +59,7 @@ func escaped(_ string: String) -> String {
 }
 
 func save(_ doc: Document, to root: URL, source: URL?, since start: Date, key: String, pipeline: Pipeline) throws
-    -> (path: String, json: Data)
+    -> (path: String, json: Data, warning: String?)
 {
     var warnings = [doc.audioWarning].compactMap { $0 }
     var cues = doc.cues
@@ -105,9 +105,10 @@ func save(_ doc: Document, to root: URL, source: URL?, since start: Date, key: S
             break
         }
     }
-    if !warnings.isEmpty {
-        info["warning"] = warnings.joined()
-        content += "\n\n> " + warnings.joined()
+    let warning = warnings.isEmpty ? nil : warnings.joined(separator: "；")
+    if let warning {
+        info["warning"] = warning
+        content += "\n\n> " + warning
     }
     content += "\n\n"
     var plain = ""
@@ -149,7 +150,7 @@ func save(_ doc: Document, to root: URL, source: URL?, since start: Date, key: S
         let json = try JSONSerialization.data(
             withJSONObject: info, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try json.write(to: dir.appendingPathComponent(".record.json"), options: .atomic)
-        return (txt.path, json)
+        return (txt.path, json, warning)
     } catch {
         try? fm.removeItem(at: dir)
         throw error
@@ -209,6 +210,7 @@ func main() throws {
         guard !forceAudio, !explicitImport, fm.fileExists(atPath: root.path),
             var hit = try existing(key, in: root) else { return false }
         if agent, let path = hit["txt"] as? String {
+            if let warning = hit["warning"] as? String, !warning.isEmpty { log("警告：\(warning)") }
             print(path)
             return true
         }
@@ -262,6 +264,7 @@ func main() throws {
     }
     try checkStop()
     let result = try save(doc, to: root, source: link, since: start, key: key, pipeline: pipeline)
+    if agent, let warning = result.warning { log("警告：\(warning)") }
     print(agent ? result.path : String(decoding: result.json, as: UTF8.self))
 }
 

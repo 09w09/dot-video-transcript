@@ -14,7 +14,7 @@ Please include macOS version, mode, expected behavior and a redacted error. Use 
 
 ## 测试 · Tests
 
-在项目根目录运行。离线测试在临时目录安装，不修改已有技能或文稿库。GitHub Actions 运行同一组测试。
+在项目根目录运行。离线测试在临时目录安装，不修改已有技能或文稿库。GitHub Actions 每次提交和 PR 都运行离线安装测试和下方的语音路由测试。
 
 Run from the project root. The offline suite uses temporary directories and needs only macOS with the Swift toolchain.
 
@@ -22,13 +22,25 @@ Run from the project root. The offline suite uses temporary directories and need
 zsh tests/install.zsh
 ```
 
-可选语音测试使用模拟的 yt-dlp、真实 FFmpeg、whisper-cli 和本地 small 模型。需要 whisper.cpp 的 jfk.wav 测试样本，可将样本路径作为第一个参数传入。
+语音路由测试使用模拟的 yt-dlp、真实 FFmpeg、whisper-cli 和本地 small 模型。需要 whisper.cpp 的 jfk.wav 测试样本，可将样本路径作为第一个参数传入。
 
-The optional speech suite uses a stub downloader, real FFmpeg, whisper-cli and the default local small model. Pass the path to whisper.cpp's jfk.wav fixture if automatic discovery fails.
+The speech routing suite uses a stub downloader, real FFmpeg, whisper-cli and the default local small model. Pass the path to whisper.cpp's jfk.wav fixture if automatic discovery fails.
 
 ```sh
 zsh tests/routing.zsh
 ```
+
+真实在线端到端测试为按需运行：在 GitHub Actions 的 macOS transcript tests 页面手动运行，分别输入两条你有权处理、最好少于两分钟的公开 B 站和 YouTube 视频链接。也可以在本机执行：
+
+The real platform smoke test is opt-in. In Actions, manually run macOS transcript tests with two short, public videos you are authorized to process, or run locally:
+
+```sh
+zsh tests/online.zsh "$BILIBILI_URL" "$YOUTUBE_URL"
+```
+
+此测试验证下载、FFmpeg、Whisper、文稿文件及离线缓存。它不会发布音频或逐字稿；平台可能限制 GitHub runner IP，如实报告失败，不绕过访问限制。
+
+This exercises the real downloader, FFmpeg, Whisper, saved artifacts and offline cache. No transcript or audio is uploaded; platform access restrictions may cause a genuine failure.
 
 ## 发布检查 · Release checks
 
@@ -53,4 +65,4 @@ zsh video-transcript/scripts/build.zsh
 video-transcript/scripts/read-video --offline --file examples/demo.srt --output "$(mktemp -d)"
 ```
 
-Keep host-specific paths in the installer. The default interface returns JSON on stdout. Both `--agent` and the legacy `--dot` return a single TXT path and skip platform captions when going online. All modes reuse the same archive. The offline suite checks fresh and legacy discovery, multiple targets, a custom home directory, conflict handling and shared transcripts.
+Keep host-specific paths in the installer. The default interface returns JSON on stdout. Both `--agent` and the legacy `--dot` return a single TXT path on stdout, report quality warnings on stderr even on cache hits, and skip platform captions when going online. All modes reuse the same archive. The offline suite checks fresh and legacy discovery, multiple targets, a custom home directory, conflict handling and shared transcripts.
