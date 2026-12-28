@@ -36,6 +36,6 @@
 
 ## 数据
 
-默认目录：各平台用户目录下的 `Movies/VideoTranscript/`（保留 Mac 历史目录）。可通过 `--output` 或 VIDEO_TRANSCRIPT_LIBRARY 指定其他位置。
+默认目录：各平台用户目录下的 `Movies/VideoTranscript/`（旧文件保留，但不读取旧缓存）。可通过 `--output` 或 VIDEO_TRANSCRIPT_LIBRARY 指定其他位置。
 
-每条文稿含 transcript.txt、transcript.md、带时间信息时的 transcript.srt、可用时 audio.m4a 以及 .record.json 缓存索引。保留索引可复用旧稿；单独读取缓存不需要转写依赖。转写发生在所选设备，不向第三方转写 API 上传音频；Dot 阅读文稿时，所读文本仍可能传给模型。
+每条文稿含 transcript.txt、transcript.md、带时间信息时的 transcript.srt、可用时 audio.m4a 以及 .record.json 缓存索引。只复用当前版本索引（schemaVersion: 1），旧版索引不会命中或被删除；单独读取缓存不需要转写依赖。转写发生在所选设备，不向第三方转写 API 上传音频；Dot 阅读文稿时，所读文本仍可能传给模型。

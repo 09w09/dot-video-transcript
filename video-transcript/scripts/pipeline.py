@@ -59,11 +59,12 @@ class Pipeline:
         if not exe: raise Failure(f"未找到 {name}，请先检查安装。")
         cmd=[exe]
         if name=="yt-dlp" and exe==sys.executable: cmd += ["-m","yt_dlp"]
-        # Avoid user config, browser data, proxy and inherited Python injection.
+        # Avoid user config, browser data and inherited Python injection.
+        # Respect the execution host network proxy (required by some cloud hosts).
         env=os.environ.copy()
         if name=="yt-dlp":
             for key in list(env):
-                if key.lower().endswith("_proxy") or key in ("PYTHONPATH","PYTHONHOME","XDG_CONFIG_HOME","XDG_CACHE_HOME","APPDATA","LOCALAPPDATA"):
+                if key in ("PYTHONPATH","PYTHONHOME","XDG_CONFIG_HOME","XDG_CACHE_HOME","APPDATA","LOCALAPPDATA"):
                     env.pop(key,None)
             env.update(HOME=str(self.temp),USERPROFILE=str(self.temp),APPDATA=str(self.temp),LOCALAPPDATA=str(self.temp),XDG_CONFIG_HOME=str(self.temp),XDG_CACHE_HOME=str(self.temp),PYTHONNOUSERSITE="1")
         env["PYTHONUTF8"]="1"
@@ -120,7 +121,7 @@ class Pipeline:
     def online(self,url,direct):
         host=urlsplit(url).hostname
         site="youtube" if host=="www.youtube.com" else "douyin" if host and host.endswith("douyin.com") else "bilibili"
-        standard=["--ignore-config","--no-plugin-dirs","--no-cookies","--no-cookies-from-browser","--no-cache-dir","--no-remote-components","--no-js-runtimes","--xff","never","--proxy","","--use-extractors",site,"--no-playlist","--playlist-items","1","--match-filters","!is_live","--extractor-args","youtube:skip=translated_subs","--quiet","--no-progress","--socket-timeout","15","--retries","1","--fragment-retries","1","--extractor-retries","1","--abort-on-unavailable-fragments","--fixup","never","--output","clip.%(ext)s"]
+        standard=["--ignore-config","--no-plugin-dirs","--no-cookies","--no-cookies-from-browser","--no-cache-dir","--no-remote-components","--no-js-runtimes","--xff","never","--use-extractors",site,"--no-playlist","--playlist-items","1","--match-filters","!is_live","--extractor-args","youtube:skip=translated_subs","--quiet","--no-progress","--socket-timeout","15","--retries","1","--fragment-retries","1","--extractor-retries","1","--abort-on-unavailable-fragments","--fixup","never","--output","clip.%(ext)s"]
         def fetch(args,timeout=75):
             try: return self.run("yt-dlp",standard+args+["--",url],timeout)
             except Failure as exc:

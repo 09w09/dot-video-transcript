@@ -42,12 +42,17 @@ class Portable(Fixture):
         p=subprocess.run([sys.executable,str(installed/'scripts/read_video.py'),'--file',str(self.sub),'--output',str(self.lib)],capture_output=True,encoding='utf-8'); self.assertEqual(p.returncode,0,p.stderr)
 
 class Compatibility(Fixture):
-    def test_legacy_cache(self):
+    def test_reject_legacy_cache(self):
         folder=self.lib/'旧视频'; folder.mkdir(parents=True)
         (folder/'transcript.txt').write_text('[00:00] 以前的文稿',encoding='utf-8')
         (folder/'.record.json').write_text(json.dumps({'key':LINK,'saved':42,'txt':'/old/Mac/path','source':LINK}),encoding='utf-8')
-        p=self.call('--agent','--link',LINK+'&t=9','--offline')
-        self.assertEqual(Path(p.stdout.strip()),folder/'transcript.txt')
+        p=self.call('--agent','--link',LINK+'&t=9','--offline',ok=False)
+        self.assertIn('未联网',p.stderr)
+        self.assertTrue((folder/'transcript.txt').is_file())
+        fresh=json.loads(self.call('--file',self.sub,'--link',LINK).stdout)
+        self.assertEqual(fresh['schemaVersion'],1)
+        self.assertNotEqual(Path(fresh['txt']),folder/'transcript.txt')
+        self.assertEqual(self.call('--agent','--link',LINK,'--offline').stdout.strip(),fresh['txt'])
     def test_windows_safe_title(self):
         # CON is illegal on Windows; platform-neutral name generator is exercised directly.
         sys.path.insert(0,str(CLI.parent))
@@ -70,5 +75,5 @@ class Compatibility(Fixture):
         self.assertEqual(source('https://www.iesdouyin.com/share/video/7722064203745479972'),canonical)
         folder=self.lib/'抖音'; folder.mkdir(parents=True)
         (folder/'transcript.txt').write_text('原文',encoding='utf-8')
-        (folder/'.record.json').write_text(json.dumps({'key':canonical,'aliases':[short],'saved':1}),encoding='utf-8')
+        (folder/'.record.json').write_text(json.dumps({'schemaVersion':1,'key':canonical,'aliases':[short],'saved':1}),encoding='utf-8')
         self.assertIsNotNone(existing(short,self.lib))

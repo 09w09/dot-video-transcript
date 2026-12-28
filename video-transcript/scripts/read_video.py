@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dot transcript backend: preserves the previous CLI and on-disk library."""
+"""Dot transcript backend: versioned transcript library."""
 import argparse
 from contextlib import contextmanager
 import json
@@ -18,6 +18,7 @@ from pipeline import DEFAULT_MODEL, Pipeline, readable_model, tool
 from subtitles import Failure, Cue, source, jump, matching, timestamp, resolve_short
 
 LIBRARY = Path.home() / "Movies/VideoTranscript"
+SCHEMA_VERSION = 1
 
 
 def log(text):
@@ -47,7 +48,7 @@ def existing(key,root,require_audio=False):
         if not usable(record): continue
         try:
             data=json.loads(record.read_text(encoding="utf-8"))
-            if not isinstance(data,dict) or (data.get("key")!=key and key not in (data.get("aliases") if isinstance(data.get("aliases"),list) else [])) or not isinstance(data.get("saved"),(int,float)): continue
+            if not isinstance(data,dict) or type(data.get("schemaVersion")) is not int or data["schemaVersion"] != SCHEMA_VERSION or (data.get("key")!=key and key not in (data.get("aliases") if isinstance(data.get("aliases"),list) else [])) or not isinstance(data.get("saved"),(int,float)): continue
             for ext in ("txt","md","srt","audio"):
                 path=folder/("audio.m4a" if ext=="audio" else "transcript."+ext)
                 if usable(path): data[ext]=str(path)
@@ -117,7 +118,7 @@ def save(doc,root,link,key,start,pipeline,aliases=()):
     title=" ".join(doc.title.splitlines()); name=safe_name(title); folder=root/name
     if folder.exists() or folder.is_symlink(): folder=root/(name+"-"+uuid.uuid4().hex[:8])
     folder.mkdir(mode=0o700)
-    info={"title":title,"method":doc.method,"segments":len(cues),"key":key,"cached":False}
+    info={"schemaVersion":SCHEMA_VERSION,"title":title,"method":doc.method,"segments":len(cues),"key":key,"cached":False}
     if link: info["source"]=link
     if aliases: info["aliases"]=list(aliases)
     if doc.duration is not None: info["mediaSeconds"]=doc.duration

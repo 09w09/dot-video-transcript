@@ -26,7 +26,7 @@ class Routing(unittest.TestCase):
             calls=[]
             def run(name,args,timeout=None):
                 self.assertEqual(name,"yt-dlp")
-                self.assertIn("--no-cookies",args); self.assertIn("--no-cookies-from-browser",args); self.assertIn("--ignore-config",args)
+                self.assertIn("--no-cookies",args); self.assertIn("--no-cookies-from-browser",args); self.assertIn("--ignore-config",args); self.assertNotIn("--proxy",args)
                 out=t/"meta.json"
                 if "--simulate" in args:
                     calls.append("meta"); out.write_text(json.dumps({"title":"fixture","duration":30,"subtitles":{"danmaku":[{"ext":"xml"}]}}))

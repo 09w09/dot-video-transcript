@@ -16,6 +16,6 @@
 
 用户空间工具可配置 VIDEO_TRANSCRIPT_YT_DLP、VIDEO_TRANSCRIPT_FFMPEG、VIDEO_TRANSCRIPT_WHISPER_CLI 为可执行文件绝对路径，VIDEO_TRANSCRIPT_MODEL 和 VIDEO_TRANSCRIPT_LIBRARY 为绝对文件/目录。VIDEO_TRANSCRIPT_DEVICE=cpu 强制 CPU，gpu 使用已安装 whisper.cpp 支持的 GPU 后端。默认 Mac 使用 whisper.cpp 默认后端，Linux 和 Windows CPU。
 
-缓存索引 .record.json 兼容此前基于视频链接的 Swift 文稿库，读取时重建绝对路径。迁移或重新安装请保留文稿目录。跨设备可手动复制文稿库，不能保证旧版以绝对本地文件路径建立的缓存键跨设备命中。
+仅复用当前脚本生成的 schemaVersion: 1 缓存索引。旧版 Swift 与无版本号文稿不再自动命中，但不会删除或覆盖历史文件。可手动导入旧 TXT/SRT 生成新格式文稿。跨设备可复制新版文稿库，读取时重建绝对路径；本地文件缓存键依赖原始文件路径。
 
 安装位置为 ~/.agents/skills/video-transcript 或现有 ~/.codex/skills/video-transcript。卸载只需移除安装的技能文件夹，不要删除文稿库。若平台拒绝匿名下载，改用有权处理的本机文件；本工具不使用登录 Cookie。若语音识别错误，换模型或语言参数执行 --transcribe。Python 版本需 3.10+。

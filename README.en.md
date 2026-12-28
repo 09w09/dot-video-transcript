@@ -6,4 +6,4 @@ Install with `python3 install.py --offline` on macOS/Linux or `python install.py
 
 Ask Dot to use video-transcript on its authorized execution computer when receiving a single video URL, prepare the transcript without reading it, and answer follow-ups from the original text and timestamps. Bilibili and YouTube are supported; Douyin support is experimental and anonymous retrieval may fail. Only process authorized media; no browser cookies or access circumvention. Local files always work offline when dependencies are available.
 
-The default library is ~/Movies/VideoTranscript on every OS. Files and cache indexes stay on the selected computer; no automatic cross-device sync. See [CLI](docs/cli.md), [tests](CONTRIBUTING.md), and [MIT license](LICENSE).
+The default library is ~/Movies/VideoTranscript on every OS. Only versioned schemaVersion: 1 cache indexes are reused; older archives remain intact. Files and cache indexes stay on the selected computer; no automatic cross-device sync. See [CLI](docs/cli.md), [tests](CONTRIBUTING.md), and [MIT license](LICENSE).

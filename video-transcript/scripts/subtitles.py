@@ -181,7 +181,7 @@ def resolve_short(url):
         return url
     class NoRedirect(HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs): return None
-    opener=build_opener(ProxyHandler({}),NoRedirect())
+    opener=build_opener(ProxyHandler(),NoRedirect())
     try:
         with opener.open(Request(url,method="HEAD"),timeout=15):
             raise Failure("抖音短链接未返回视频地址。")
