@@ -1,52 +1,60 @@
-name: macOS transcript tests
+name: Cross-platform transcript tests
 on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      bilibili_url:
-        description: Short public Bilibili video you have permission to process
-        required: true
-        type: string
-      youtube_url:
-        description: Short public YouTube video you have permission to process
-        required: true
-        type: string
 permissions:
   contents: read
 jobs:
   offline:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+        python: ['3.10', '3.12']
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install in an isolated directory and test local transcripts
-        run: zsh tests/install.zsh
-  routing:
-    runs-on: macos-latest
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -p 'test_*.py'
+  audio:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    env:
+      VIDEO_TRANSCRIPT_DEVICE: cpu
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install and validate audio-processing dependencies
-        run: zsh setup.zsh
-      - name: Real FFmpeg and Whisper with controlled download responses
-        run: zsh tests/routing.zsh
-  online:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
-          persist-credentials: false
-      - name: Install and validate audio-processing dependencies
-        run: zsh setup.zsh
-      - name: Real platform smoke test using authorized video URLs
-        env:
-          BILIBILI_URL: ${{ inputs.bilibili_url }}
-          YOUTUBE_URL: ${{ inputs.youtube_url }}
-        run: zsh tests/online.zsh "$BILIBILI_URL" "$YOUTUBE_URL"
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --no-progress -y
+          }
+          "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Compile pinned whisper.cpp CPU build
+        shell: bash
+        run: |
+          git clone https://github.com/ggml-org/whisper.cpp.git whisper-test
+          git -C whisper-test checkout c331e9ca30b539cb5104150cabd654b6d6cd011c
+          cmake -S whisper-test -B whisper-build -DGGML_METAL=OFF -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF
+          cmake --build whisper-build --config Release --target whisper-cli --parallel 4
+      - name: Download verified test model and run real speech checks
+        run: python tests/run_real_audio.py

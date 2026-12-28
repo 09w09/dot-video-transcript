@@ -1,111 +1,41 @@
-# Dot Video Transcript · 让 Dot 直接读视频
+# Dot Video Transcript
 
-[下载稳定版本](https://github.com/09w09/dot-video-transcript/releases/latest) · [自动化测试](https://github.com/09w09/dot-video-transcript/actions)
+专为 ChatGPT Dot 设计的跨平台视频逐字稿 Skill。macOS、Linux（包括 Dot 云电脑）、Windows 使用同一份 Python 核心。把视频链接发给 Dot，使用执行电脑上的 Whisper 转录，再在对话内按原文和时间码提问。无需付费转写 API，也无需为每次转录创建 Codex 编程任务；Dot 运行与问答仍受平台权限及用量规则约束。
 
-一个为 ChatGPT Dot 设计的 macOS 本地视频转录 Skill。把 B 站或 YouTube 视频链接发给 Dot，由 Mac 上的 Whisper 完成转录，再在原对话中围绕视频内容提问。也支持导入本地音视频和字幕。
+[English](README.en.md) · [命令行](docs/cli.md) · [开发测试](CONTRIBUTING.md) · [MIT](LICENSE)
 
-[English](README.en.md) · [命令行与故障排查](docs/cli.md) · [开发与测试](CONTRIBUTING.md) · [MIT](LICENSE)
+## 安装
 
-## 为什么做这个项目？
+先安装 Python 3.10 或以上，从本项目下载或克隆源码并进入项目目录。
 
-看技术视频时，遇到不懂的内容，我想直接问 Dot，而不是每次手动下载音频、转写、上传逐字稿，或者另开一个 Codex 任务。
+| 系统 | 安装 Skill | 检查依赖 |
+|---|---|---|
+| macOS | `python3 install.py --offline`（也可双击 install.command） | `python3 install.py --check` |
+| Linux / Dot 云电脑 | `python3 install.py --offline` | `python3 install.py --check` |
+| Windows (PowerShell) | `python install.py --offline` | `python install.py --check` |
 
-这个项目把这些重复操作封装成本机工具：
+没有 Python 以外依赖也可以导入已有 SRT/VTT/TXT/JSON。默认安装到 ~/.agents/skills/video-transcript（已有 ~/.codex/skills 旧版时在原处更新；CODEX_HOME 环境变量可覆盖）。如 Dot 使用其他可发现目录，用 `--skills-dir` 指定绝对父目录。更新时备份旧版本，文稿不变。
 
-```text
-视频链接 → Dot 调用本机 Skill → yt-dlp / FFmpeg / Whisper
-        → 保存逐字稿（缓存复用）→ Dot 按需读取原文并回答
-```
+### 完整视频转录
 
-- **直接在 Dot 对话里使用**：不必每次新建 Codex 编程任务。
-- **本地转录**：无需为 Whisper 转录购买 API 或第三方积分，也不需要租服务器。
-- **一次转录，多次追问**：历史文稿优先复用，回答可引用原文和时间码。
-- **按需读取**：仅备稿时不让模型提前阅读整篇逐字稿。
+安装以下三个程序（在执行 Dot 工具的电脑上，加入 PATH）：
 
-设计目的是减少重复执行与不必要的模型上下文消耗。Dot 的本机工具调用和 AI 问答仍受所在平台的权限与用量规则约束；本项目不保证免除任何平台额度。
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation)：`python -m pip install -U yt-dlp`（macOS/Linux 用 python3，建议独立 venv 或 pipx）。
+- [FFmpeg](https://ffmpeg.org/download.html)：macOS 可用 `brew install ffmpeg`；Debian/Ubuntu 可用 `sudo apt install ffmpeg`；Windows 从官网下载对应构建，解压并将包含 ffmpeg.exe 的 bin 目录加入 PATH。
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp)：macOS 可用 `brew install whisper-cpp`；Linux / Windows 可从[官方 Releases](https://github.com/ggml-org/whisper.cpp/releases)获取适用版本，或使用 CMake 源码构建（`cmake -S . -B build`、`cmake --build build --config Release --target whisper-cli`），将 whisper-cli 或 whisper-cli.exe 加入 PATH。无管理员权限的环境可用用户目录安装，或指定绝对路径。
 
-## 先安装，再在 Dot 中使用
+依赖齐全后运行 `python3 install.py --setup`（Windows 用 `python`），自动下载并 SHA-256 校验官方 Whisper small 多语言模型（约 465 MiB）。若已拥有其他 GGML 模型，则离线安装并配置 `VIDEO_TRANSCRIPT_MODEL`，无需重复下载。macOS 自动使用 whisper.cpp 的默认加速后端；Linux/Windows 默认 CPU，可使用 `VIDEO_TRANSCRIPT_DEVICE=gpu` 启用已编译好的 GPU 后端。无 GPU 也能工作。
 
-### 1. 在 Mac 安装
+### Dot 使用
 
-1. 在[最新版本发布页](https://github.com/09w09/dot-video-transcript/releases/latest)的 Assets 中下载 ZIP，解压后双击 `install.command`。若无法双击，在「终端」输入 `zsh `（末尾留空格），将该文件拖进窗口后按回车。
-2. 选 **1 Codex**（安装到兼容的本机技能目录，Dot 有本机访问权限时也可调用，不需要启动 Codex 对话），输入 `y` 完整安装。
-3. 看到 **✓ 离线示例通过** 和 **✓ 已安装** 后，记下安装器显示的技能目录。
+第一次告诉 Dot：「以后发送单条视频链接时，在已获准执行命令的电脑使用 video-transcript，只准备逐字稿并确认可提问，不提前全文阅读，不创建 Codex 任务。优先历史缓存。」如未能自动发现，提供安装器报告的 SKILL.md 位置。必须获得所选电脑的访问权限；安装 Skill 不会自动开通设备连接。
 
-需要 macOS 和 Swift。若提示缺少编译器，运行 `xcode-select --install`，安装完成后重试。
+可先让 Dot 导入 [examples/demo.srt](examples/demo.srt) 验证。已有文稿默认留在该电脑，后续对话可按需检索。跨设备不自动同步。云电脑的持久性由 Dot 环境决定。
 
-| 选择 | 需要什么 | 可以做什么 |
-| --- | --- | --- |
-| 离线安装 | 只需 Swift | 导入 SRT、VTT、TXT 或 JSON。也可使用已经装好的语音工具 |
-| 完整安装 | 缺少工具时需要 [Homebrew](https://brew.sh/) | 补装 yt-dlp、FFmpeg、whisper.cpp，下载并校验缺少的 [Whisper small 多语言模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin)（约 465 MiB） |
+支持 B 站单条视频（保留分 P）、YouTube 单条视频，以及抖音实验性支持（可能因平台访问限制失败）。只处理有权使用的内容；不读取浏览器 Cookie、不绕过限制；不支持受限视频、直播或整套播放列表。可导入获准使用的本地音视频和字幕替代。自动转写可能存在误识别。
 
-两种方式都在本机编译。安装方式不限制以后联网，处理私密资料时可用 `--offline`。安装器不会修改 shell 配置或覆盖校验失败的模型。
+## 数据
 
-### 2. 让 Dot 连接本机
+默认目录：各平台用户目录下的 `Movies/VideoTranscript/`（保留 Mac 历史目录）。可通过 `--output` 或 VIDEO_TRANSCRIPT_LIBRARY 指定其他位置。
 
-参照 [Dot 的电脑连接说明](https://learn.chatgpt.com/docs/dots/computers-and-apps)，在支持连接本地电脑的 ChatGPT 桌面端配置 Dot 的 Mac 访问。确保 Dot 能在这台 Mac 上执行本地命令、读取已安装技能及文稿目录。若当前账号、客户端不支持本地执行，则无法仅靠安装本项目让 Dot 使用 Mac。
-
-打开 Dot 对话，第一次发送以下提示：
-
-> 请在我的 Mac 上识别并调用已安装的 video-transcript 本地技能。以后我单独发 B 站或 YouTube 单条视频链接时，只准备带时间码的逐字稿，确认可以提问即可。等我提问，再按需读取原文并引用对应时间码。优先复用历史文稿，不要新建 Codex 任务。
-
-如无法自动识别，提供安装器显示的 `SKILL.md` 绝对路径（默认在 `~/.agents/skills/video-transcript/`，旧版可能位于 `~/.codex/skills/video-transcript/`）。
-
-### 3. 发链接、开始提问
-
-发送你有权处理的视频链接。Dot 确认文稿就绪后，可以继续问：
-
-- 这个视频的核心观点是什么？
-- 作者为什么得出这个结论？请引用原话和时间码。
-- 解释一下 03:25 提到的技术概念。
-
-B 站分 P 视频请保留 `?p=2`。播放进度和分享参数不影响缓存，不同分 P 分开保存。
-
-首次可用解压目录中的 [示例字幕](examples/demo.srt) 测试：请 Dot 调用技能处理该文件并回答「他们为什么改了出发时间？」预期答案是 **[00:04] 下午有雷雨，所以改到早上七点出发。** 不需要联网下载视频或使用 Whisper 模型。
-
-## 兼容其他助手和独立命令行
-
-也可以在 Codex、Claude Code 或其他具备本机执行能力的兼容助手中使用。以下是终端安装方式：
-
-在仓库根目录按需选择一条命令。想先检查环境可运行 `zsh install.command --check`。把 `--setup` 换成 `--offline` 即可跳过依赖安装和下载。
-
-| 目标 | 完整安装命令 |
-| --- | --- |
-| [Codex](https://developers.openai.com/codex/skills/) | `zsh install.command --target codex --setup` |
-| [Claude Code](https://code.claude.com/docs/en/skills) | `zsh install.command --target claude --setup` |
-| 独立命令行 | `zsh install.command --target cli --setup` |
-| 其他兼容 [Agent Skills](https://agentskills.io/specification) 的助手 | `zsh install.command --skills-dir "$HOME/其他助手/skills" --setup`，替换为实际技能父目录 |
-
-**独立命令行**无需安装任何助手。在仓库根目录试试：
-
-```sh
-~/.local/bin/read-video --file examples/demo.srt
-```
-
-默认返回 JSON，`txt` 是逐字稿路径。加 `--agent` 只向标准输出写 TXT 绝对路径，质量警告写标准错误，兼容原来的 `--dot`。更多示例见[命令行指南](docs/cli.md)。
-
-Codex 示例：`用 $video-transcript 处理这条视频，列出三个要点和时间码。`
-
-Claude Code 示例：`/video-transcript 总结这个视频，附时间码。`
-
-## 文件与隐私
-
-默认保存在 `~/Movies/VideoTranscript/视频标题/`，同名新稿会另建目录。各助手与独立命令行共享本机文稿库和默认模型。
-
-| 文件 | 用途 |
-| --- | --- |
-| `transcript.txt` | 按时间或段号检索的原文 |
-| `transcript.md` | 有来源链接和时间码时可以跳回原视频 |
-| `transcript.srt` | 带时间的稿件可用于字幕编辑 |
-| `audio.m4a` | 有可用音轨时保留，方便回听和重新听写 |
-| `.record.json` | 本地缓存索引，含来源及路径，建议保留 |
-
-Swift 工具在本机处理语音，不向助手上传音频或文稿。联网取稿会访问视频平台。使用助手阅读文稿时，所读内容可能交给相应模型处理。本机文稿需要 Mac 在线且助手仍有访问权限。敏感材料可以单独在终端用 `--offline` 处理。
-
-仅处理有权使用的内容。工具不读取浏览器 Cookie，不支持受限视频、直播或整套播放列表。平台可能限制下载，尤其是需要登录或额外脚本环境的 YouTube 视频。可改用本地文件。自动转录可能有错漏，无法识别仅在画面中出现的信息。
-
-## 更新与卸载
-
-在新版本目录选择同一目标重新安装即可。安装器会备份上一版，保留已有文稿。各平台目录、卸载和排错方式见[安装位置与卸载](docs/cli.md#安装位置与卸载)。
-
-本仓库的代码使用 [MIT 许可证](LICENSE)。外部程序、模型和用户提供的内容各自适用其原有许可。
+每条文稿含 transcript.txt、transcript.md、带时间信息时的 transcript.srt、可用时 audio.m4a 以及 .record.json 缓存索引。保留索引可复用旧稿；单独读取缓存不需要转写依赖。转写发生在所选设备，不向第三方转写 API 上传音频；Dot 阅读文稿时，所读文本仍可能传给模型。
