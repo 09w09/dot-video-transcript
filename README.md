@@ -1,6 +1,6 @@
-# Video Transcript · 让 Dot 直接读视频
+# Dot Video Transcript · 让 Dot 直接读视频
 
-[下载稳定版本](https://github.com/09w09/video-transcript/releases/latest) · [自动化测试](https://github.com/09w09/video-transcript/actions)
+[下载稳定版本](https://github.com/09w09/dot-video-transcript/releases/latest) · [自动化测试](https://github.com/09w09/dot-video-transcript/actions)
 
 一个为 ChatGPT Dot 设计的 macOS 本地视频转录 Skill。把 B 站或 YouTube 视频链接发给 Dot，由 Mac 上的 Whisper 完成转录，再在原对话中围绕视频内容提问。也支持导入本地音视频和字幕。
 
@@ -28,7 +28,7 @@
 
 ### 1. 在 Mac 安装
 
-1. 在[最新版本发布页](https://github.com/09w09/video-transcript/releases/latest)的 Assets 中下载 ZIP，解压后双击 `install.command`。若无法双击，在「终端」输入 `zsh `（末尾留空格），将该文件拖进窗口后按回车。
+1. 在[最新版本发布页](https://github.com/09w09/dot-video-transcript/releases/latest)的 Assets 中下载 ZIP，解压后双击 `install.command`。若无法双击，在「终端」输入 `zsh `（末尾留空格），将该文件拖进窗口后按回车。
 2. 选 **1 Codex**（安装到兼容的本机技能目录，Dot 有本机访问权限时也可调用，不需要启动 Codex 对话），输入 `y` 完整安装。
 3. 看到 **✓ 离线示例通过** 和 **✓ 已安装** 后，记下安装器显示的技能目录。
 

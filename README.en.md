@@ -1,6 +1,6 @@
-# Video Transcript · Local video Q&A for Dot
+# Dot Video Transcript · Local video Q&A for Dot
 
-[Download the latest release](https://github.com/09w09/video-transcript/releases/latest) · [Automated tests](https://github.com/09w09/video-transcript/actions)
+[Download the latest release](https://github.com/09w09/dot-video-transcript/releases/latest) · [Automated tests](https://github.com/09w09/dot-video-transcript/actions)
 
 A macOS Agent Skill designed for ChatGPT Dot. Send a Bilibili or YouTube video link to Dot, transcribe speech with Whisper on your Mac, then ask questions about the transcript in the same conversation. Local recordings and subtitle files are supported too.
 
@@ -26,7 +26,7 @@ The goal is to reduce repeated work and unnecessary model context. Dot's local e
 
 ### 1. Install on your Mac
 
-1. Download the ZIP from Assets on the [latest release page](https://github.com/09w09/video-transcript/releases/latest), extract it and double-click `install.command`. Alternatively, type `zsh ` in Terminal, drag the file into the window and press Return.
+1. Download the ZIP from Assets on the [latest release page](https://github.com/09w09/dot-video-transcript/releases/latest), extract it and double-click `install.command`. Alternatively, type `zsh ` in Terminal, drag the file into the window and press Return.
 2. Choose **1** for Codex (a compatible local skill directory; Dot can use it if it has local access, without opening a Codex conversation). Type `y` for full setup.
 3. Look for `✓ 离线示例通过` and `✓ 已安装` and note the displayed installation path. Installer prompts, CLI diagnostics and skill instructions are in Chinese.
 
