@@ -1,0 +1,39 @@
+# Local copies, release archives and generated build output
+/.local-backup/
+/dist/
+*.zip
+.DS_Store
+.build/
+.swiftpm/
+*.dSYM/
+video-transcript/scripts/read-video
+video-transcript/scripts/.build-*/
+
+# Secrets, downloads and personal archives
+.env
+.env.*
+*.pem
+cookies*.txt
+*.log
+*.bin
+*.gguf
+*.part
+*.wav
+*.mp3
+*.webm
+*.m4a
+*.aac
+*.mov
+*.mp4
+*.mkv
+*.srt
+*.vtt
+*.txt
+*.json
+transcript.md
+.record.json
+.lock
+VideoTranscript/
+
+# Synthetic fixture for the offline quick start
+!examples/demo.srt
