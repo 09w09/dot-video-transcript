@@ -36,8 +36,11 @@ func existing(_ key: String, in root: URL, requireAudio: Bool = false) throws ->
             var info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             info["key"] as? String == key, let saved = info["saved"] as? Double, saved > newest
         else { continue }
+        // Directory enumeration can expand /var to /private/var. Keep the same
+        // spelling as the caller's output root, just like the initial save.
+        let entry = root.appendingPathComponent(dir.lastPathComponent, isDirectory: true)
         for ext in ["txt", "md", "srt", "audio"] {
-            let url = dir.appendingPathComponent(ext == "audio" ? "audio.m4a" : "transcript." + ext)
+            let url = entry.appendingPathComponent(ext == "audio" ? "audio.m4a" : "transcript." + ext)
             info[ext] = usable(url) ? url.path : nil
         }
         guard info[requireAudio ? "audio" : "txt"] != nil else { continue }

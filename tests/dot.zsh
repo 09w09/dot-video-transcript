@@ -20,9 +20,9 @@ first=$txt
 [[ -s "${first:h}/transcript.srt" && -s "${first:h}/.record.json" ]]
 mv "$src" hidden.srt
 get_path --link "$url?p=2&t=99" --model /missing
-[[ "$txt" -ef "$first" ]]
+[[ "$txt" == "$first" ]]
 get_path --link "$url?p=2" --offline
-[[ "$txt" -ef "$first" ]]
+[[ "$txt" == "$first" ]]
 if "$cli" --output "$tmp/资料 库" --dot --link "$url?p=3" --offline > result 2> errors; then exit 1; fi
 [[ ! -s result && -s errors ]]
 "$cli" --output "$tmp/资料 库" --link "$url?p=2" --offline > full.json
