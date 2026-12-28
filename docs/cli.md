@@ -5,7 +5,7 @@
 ```sh
 python3 video-transcript/scripts/read_video.py --file examples/demo.srt --offline
 python3 video-transcript/scripts/read_video.py --check
-python3 video-transcript/scripts/read_video.py --link "https://www.bilibili.com/video/BV1CzC4zkEi9" --lang zh
+python3 video-transcript/scripts/read_video.py --link "https://www.bilibili.com/video/BV1qp4y137jL" --lang zh
 ```
 
 默认输出 JSON，包含来源、转录方式、耗时、段数、文件路径和缓存命中状态。Dot 使用 `--agent` 时，标准输出只有 TXT 绝对路径，质量警告仍在标准错误。Unix `scripts/read-video` 和 Windows `read-video.cmd` 只是 Python 启动入口；不需要编译 Swift。

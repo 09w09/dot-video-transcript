@@ -36,14 +36,14 @@ Send a Bilibili or YouTube single-video link. Douyin is experimental. You can al
 
 ## Measured results
 
-Same 944.75-second [Bilibili tutorial](https://www.bilibili.com/video/BV1CzC4zkEi9), local multilingual Whisper small, Chinese transcription, tested on 2026-12-28:
+Same 79.968-second [Qt C++ drag-and-resize tutorial](https://www.bilibili.com/video/BV1qp4y137jL), local multilingual Whisper small, Chinese transcription, tested on 2026-12-28:
 
 | Result | Mac ARM64 | Dot Linux CPU |
 |---|---:|---:|
-| End-to-end | 64.26 s | 359.14 s |
-| Segments | 424 | 458 |
-| Cache hit | 0.0006 s | 0.0011 s |
+| End-to-end | 10.19 s | 55.84 s |
+| Segments | 24 | 23 |
+| Cache hit | 0.0006 s | 0.0012 s |
 
-Both produced complete audio, TXT, Markdown, and SRT outputs. Segmentation differences are not an accuracy ranking. Results vary by hardware, network, and model.
+Both decoded the full available 79.876-second audio track and generated TXT, Markdown, and SRT outputs. Segmentation differences are not an accuracy ranking. Results vary by hardware, network, and model.
 
 The default library is `~/Movies/VideoTranscript`. Only current `schemaVersion: 1` cache indexes are used; older archives are left untouched. Audio stays on the selected execution computer during local transcription, but text read by Dot may be processed by the ChatGPT model. Transcription can contain errors or omit visual-only information.
