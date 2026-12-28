@@ -1,91 +1,49 @@
-# Dot Video Transcript · Local video Q&A for Dot
+# Dot Video Transcript
 
-[Download the latest release](https://github.com/09w09/dot-video-transcript/releases/latest) · [Automated tests](https://github.com/09w09/dot-video-transcript/actions)
+**Ask ChatGPT Dot about a video without manually downloading, transcribing, or uploading it.**
 
-A macOS Agent Skill designed for ChatGPT Dot. Send a Bilibili or YouTube video link to Dot, transcribe speech with Whisper on your Mac, then ask questions about the transcript in the same conversation. Local recordings and subtitle files are supported too.
+A single Dot-focused Skill for macOS, Linux (including the Dot cloud computer), and Windows (not yet verified on Windows). It uses Python 3.10+, yt-dlp, FFmpeg, and local whisper.cpp rather than a paid transcription API. No Swift or Xcode is required.
 
-[中文](README.md) · [CLI guide in Chinese](docs/cli.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+[简体中文](README.md) · [CLI and troubleshooting](docs/cli.md) · [Development](CONTRIBUTING.md) · [MIT](LICENSE)
 
-## Why this project?
+## Where to run it
 
-When I watch technical videos, I want to ask Dot about something I don't understand without manually downloading audio, transcribing it, uploading the text, or opening a separate Codex task each time.
+| Environment | Status |
+|---|---|
+| macOS ARM64 | Verified on a real Mac |
+| Dot Linux x86_64 | Verified on a real Dot cloud computer |
+| Windows | Portable code; real-device testing deferred |
 
-```text
-Video URL → Dot calls the local Skill → yt-dlp / FFmpeg / Whisper
-          → saved transcript (reusable cache) → Dot reads relevant passages
+For cloud-only use, send Dot the repository URL and ask it to install the skill on its own Linux cloud computer, without connecting your Mac or creating a Codex coding task. For local use, install on the authorized computer and grant Dot access through the supported desktop workflow. The selected environment must support command execution and writable storage. Files are not automatically synchronized across computers; cloud persistence depends on the environment. Dot and ChatGPT usage limits still apply.
+
+## Installation
+
+Download the [main branch ZIP](https://github.com/09w09/dot-video-transcript/archive/refs/heads/main.zip) or clone the repository.
+
+Install Python 3.10+ and, for audio transcription, [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation), [FFmpeg](https://ffmpeg.org/download.html), and [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases). Put the executable tools on PATH, or supply their documented absolute paths. On macOS, Homebrew can install them with `brew install python yt-dlp ffmpeg whisper-cpp`. Linux and Windows use their appropriate packages or builds; without administrator access use user-space installations.
+
+```sh
+python3 install.py --setup
 ```
 
-- **Stay in Dot:** no separate Codex coding task for each video.
-- **Local transcription:** no paid transcription API, third-party credits, or rented server required.
-- **Transcribe once, ask repeatedly:** reuse saved transcripts and cite timestamps.
-- **Read on demand:** prepare a transcript without loading its entire contents into the conversation.
+On Windows PowerShell, use `python install.py --setup`. This checks installed tools and downloads/verifies the default multilingual small GGML model (~465 MiB); it does not install missing executables. `--offline` installs only the Skill (and tests subtitle import without downloading dependencies). `--check` reports dependency status. `--skills-dir` specifies an absolute discoverable parent directory. Existing Skill files are backed up; transcript files are preserved.
 
-The goal is to reduce repeated work and unnecessary model context. Dot's local execution and AI answers remain subject to applicable platform permissions and usage limits; this project does not guarantee exemption from any usage quota.
+## Usage
 
-## Get started with Dot
+Tell Dot: “When I send a single video URL, use video-transcript on the authorized computer. Prepare the transcript, confirm when ready, and retrieve only the original text needed to answer later questions with timestamps. Prefer current-version caches; do not create a Codex task.”
 
-### 1. Install on your Mac
+Send a Bilibili or YouTube single-video link. Douyin is experimental. You can also import local audio, video, or subtitles. Only process content you are authorized to use; no browser-cookie access or access circumvention. If online retrieval is blocked, use an authorized local file. Try [the offline sample](examples/demo.srt) first.
 
-1. Download the ZIP from Assets on the [latest release page](https://github.com/09w09/dot-video-transcript/releases/latest), extract it and double-click `install.command`. Alternatively, type `zsh ` in Terminal, drag the file into the window and press Return.
-2. Choose **1** for Codex (a compatible local skill directory; Dot can use it if it has local access, without opening a Codex conversation). Type `y` for full setup.
-3. Look for `✓ 离线示例通过` and `✓ 已安装` and note the displayed installation path. Installer prompts, CLI diagnostics and skill instructions are in Chinese.
+## Measured results
 
-You need macOS and Swift. If missing, run `xcode-select --install`, wait for Apple's command line tools to finish installing, then rerun the installer.
+Same 944.75-second [Bilibili tutorial](https://www.bilibili.com/video/BV1CzC4zkEi9), local multilingual Whisper small, Chinese transcription, tested on 2026-12-28:
 
-An offline build can import SRT, VTT, TXT and supported JSON files with no model or Homebrew. It can also use existing speech tools. Full setup uses [Homebrew](https://brew.sh/) for missing tools (yt-dlp, FFmpeg and whisper.cpp) and downloads the [multilingual small model](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin) if missing (about 465 MiB). It verifies SHA-256 and preserves any existing file that fails verification.
+| Result | Mac ARM64 | Dot Linux CPU |
+|---|---:|---:|
+| End-to-end | 64.26 s | 359.14 s |
+| Segments | 424 | 458 |
+| Cache hit | 0.0006 s | 0.0011 s |
 
-### 2. Connect Dot to your Mac
+Both produced complete audio, TXT, Markdown, and SRT outputs. Segmentation differences are not an accuracy ranking. Results vary by hardware, network, and model.
 
-Follow the [Dot computer access guide](https://learn.chatgpt.com/docs/dots/computers-and-apps). In a supported ChatGPT desktop setup, connect Dot to your Mac and allow it to run local commands and read the installed skill and transcript folder. If local execution is unavailable for your account or client, installing this project alone will not make your Mac accessible to Dot.
-
-In the Dot conversation, send this instruction:
-
-> Use my installed video-transcript skill on my Mac. When I send only a Bilibili or YouTube video link, prepare the transcript with timestamps and confirm when ready. Wait for my question, then read relevant passages and cite timestamps. Reuse existing transcripts and do not create a separate Codex task.
-
-If Dot cannot discover the skill, provide the absolute path to the installed `SKILL.md` shown by the installer (normally under `~/.agents/skills/video-transcript/`, or `~/.codex/skills/video-transcript/` for legacy installations).
-
-### 3. Send a link and ask questions
-
-Send a video URL you have permission to process. Once Dot confirms the transcript is ready, ask questions such as:
-
-- What are the key points?
-- Why did the speaker reach that conclusion? Quote the relevant passage and timestamp.
-- Explain the technical concept mentioned at 03:25.
-
-Keep `?p=2` for a specific Bilibili episode. Playback timestamps and sharing parameters do not affect cache reuse; individual episodes are saved separately.
-
-For a first offline test, ask Dot to process the extracted [sample subtitle](examples/demo.srt) and explain why the departure time changed. The expected answer cites **[00:04]**: afternoon thunderstorms prompted a 7 a.m. start. No video download or Whisper model is needed for this test.
-
-## Other assistants and the standalone CLI
-
-Codex, Claude Code and other compatible assistants with local execution can use the same skill. Install from Terminal:
-
-From the extracted folder, choose one command. For an offline build replace `--setup` with `--offline`. Use `zsh install.command --check` for a read-only preflight.
-
-| Target | Command |
-| --- | --- |
-| [Codex](https://developers.openai.com/codex/skills/) | `zsh install.command --target codex --setup` |
-| [Claude Code](https://code.claude.com/docs/en/skills) | `zsh install.command --target claude --setup` |
-| Standalone CLI | `zsh install.command --target cli --setup` |
-| Other [Agent Skills](https://agentskills.io/specification) hosts | `zsh install.command --skills-dir "$HOME/other-host/skills" --setup` (replace the parent directory) |
-
-For the standalone CLI, run `~/.local/bin/read-video --file examples/demo.srt`. The default output is JSON. For online videos it tries platform captions first. Use `--agent` (legacy alias `--dot`) to print only the TXT path on stdout and fetch audio directly when a download is needed. Transcript quality warnings are printed to stderr, including on cache hits; a warning does not itself mean transcription failed. All modes share the cache. For more options use `~/.local/bin/read-video --help`.
-
-- **Codex** — `Use $video-transcript to summarize this video with timestamps.`
-- **Claude Code** — `/video-transcript Summarize this video with timestamps.`
-
-## Privacy and limitations
-
-The archive under `~/Movies/VideoTranscript/` contains TXT, Markdown, a hidden cache record, timed SRT when available and audio when obtained. The CLI processes speech locally. Reading transcripts through an assistant may send text to its model. The Mac must stay accessible for local follow-ups. For private offline use, run the CLI with `--offline` and keep the files out of the assistant.
-
-Only process content you have permission to use. Platform restrictions, login requirements, missing audio tracks and live streams may prevent downloads. Try a local file with `--file`. Transcription may contain errors and cannot describe silent visuals.
-
-## Update or remove
-
-Run the installer again for the same target to upgrade. To uninstall, move the installed files below to the Trash. Your transcripts, model, shared dependencies and backups remain.
-
-- Codex installs in `~/.agents/skills/video-transcript`. An explicit `CODEX_HOME` takes priority. Existing `~/.codex/skills/video-transcript` installs are upgraded in place if the new location is absent.
-- Claude Code uses `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/video-transcript`. Each skill backup goes into `skill-backups` next to its skills parent directory.
-- The CLI uses `~/.local/bin/read-video` and `~/.local/libexec/video-transcript/`. Backups go to `~/.local/video-transcript-backups/`. The installer leaves shell startup files unchanged.
-
-The [MIT license](LICENSE) covers this project's code. Tools, models and media retain their respective licenses.
+The default library is `~/Movies/VideoTranscript`. Only current `schemaVersion: 1` cache indexes are used; older archives are left untouched. Audio stays on the selected execution computer during local transcription, but text read by Dot may be processed by the ChatGPT model. Transcription can contain errors or omit visual-only information.
