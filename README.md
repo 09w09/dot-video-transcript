@@ -1,70 +1,61 @@
-# Video Transcript
+# Video Transcript · Mac 视频逐字稿
 
-在 Mac 上把 B 站、YouTube 视频或本地音视频转成逐字稿，交给 Dot 或 Codex 按时间码回答问题。可以独立使用命令行。
+把 B 站、YouTube 单条视频、本地录音或字幕转成可检索的逐字稿。可以在 Codex、Claude Code 等助手里按时间码追问，也可以单独在终端使用。
 
 [English](README.en.md) · [命令行与故障排查](docs/cli.md) · [开发与测试](CONTRIBUTING.md) · [MIT](LICENSE)
 
-> **你**　发一条视频链接
->
-> **Dot**　本机文稿已就绪，可以提问了。
->
-> **你**　他们为什么改了出发时间？
->
-> **Dot**　[00:04] 下午有雷雨，所以改到早上七点出发。
+## 第一次使用
 
-这是用仓库里的[虚构字幕](examples/demo.srt)演示的问答。你可以先用它试跑，无需下载模型。
+1. 下载仓库 ZIP，解压后双击 `install.command`。若无法双击启动，在「终端」输入 `zsh `（末尾留空格），把 `install.command` 拖进去，按回车。
+2. 选 **1 Codex**、**2 Claude Code** 或 **3 独立命令行**。想先试用就按回车选择离线安装。要转写视频或录音，输入 `y` 完整安装。
+3. 看到 **✓ 离线示例通过** 和 **✓ 已安装** 就可以开始了。安装器会用[示例字幕](examples/demo.srt)实际生成文稿，检查后清理临时文件。
 
-## 它会做什么
+需要 macOS 和 Swift。若提示缺少编译器，在终端运行 `xcode-select --install`，等安装完成后重新打开安装器。
 
-- **首次取稿**　优先找本机资料。Dot 模式需要联网时，yt-dlp 一次获取独立音轨和标题，FFmpeg 处理音频，whisper.cpp 在本机听写。
-- **再发同一条链接**　直接复用文稿。播放进度和分享参数不影响命中，B 站不同分 P 分开保存。
-- **继续追问**　命令只向助手返回 TXT 路径。助手按需读相关段落，取稿时不会主动发附件或总结。全文总结、全文翻译仍需阅读整篇。
+| 选择 | 需要什么 | 可以做什么 |
+| --- | --- | --- |
+| 离线安装 | 只需 Swift | 导入 SRT、VTT、TXT 或 JSON。也可使用已经装好的语音工具 |
+| 完整安装 | 缺少工具时需要 [Homebrew](https://brew.sh/) | 补装 yt-dlp、FFmpeg、whisper.cpp，下载并校验缺少的 [Whisper small 多语言模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin)（约 465 MiB） |
 
-## 安装
+两种方式都在本机编译。安装方式不限制以后联网，处理私密资料时可用 `--offline`。安装器不会修改 shell 配置或覆盖校验失败的模型。
 
-需要 macOS 和 Swift 编译器。没有 Apple 命令行工具时，先运行 `xcode-select --install` 并等安装完成。完整语音转写还需要 [Homebrew](https://brew.sh/) 或已安装的命令行依赖。
+## 试试第一条提问
 
-下载仓库 ZIP 并解压。在终端输入 `cd `，把解压后的文件夹拖到终端，回车。下面两种方式选一种。
+在助手里新建对话，把解压目录中的 `examples/demo.srt` 拖进去，或提供本机绝对路径。让助手在这台 Mac 上运行工具并读取文稿。
 
-**完整安装**，适合视频链接和本地音视频
+- **Codex**　`用 $video-transcript 处理这份字幕。他们为什么改了出发时间？请附时间码。`
+- **Claude Code**　`/video-transcript 他们为什么改了出发时间？请附时间码。`（附上文件路径）
+
+示例中的答案是 **[00:04] 下午有雷雨，所以改到早上七点出发。** 这一步不需要模型、视频平台账号或下载音频。
+
+完整安装后，可以直接发「用 video-transcript 总结这段视频，列出三个要点和时间码」，附上你有权处理的视频链接。B 站分 P 请保留 `?p=2`。再次提问会复用文稿，播放进度和分享参数不影响缓存，不同分 P 分开保存。
+
+如果你想让 Dot 或其他助手收到单条链接时只备稿，可以先在对话中约定：
+
+> 以后我单独发 B 站或 YouTube 链接时，请用 video-transcript 取稿，只确认是否就绪。等我提问再按原文回答并引用时间码。
+
+## 用终端安装
+
+在仓库根目录按需选择一条命令。想先检查环境可运行 `zsh install.command --check`。把 `--setup` 换成 `--offline` 即可跳过依赖安装和下载。
+
+| 目标 | 完整安装命令 |
+| --- | --- |
+| [Codex](https://developers.openai.com/codex/skills/) | `zsh install.command --target codex --setup` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `zsh install.command --target claude --setup` |
+| 独立命令行 | `zsh install.command --target cli --setup` |
+| 其他兼容 [Agent Skills](https://agentskills.io/specification) 的助手 | `zsh install.command --skills-dir "$HOME/其他助手/skills" --setup`，替换为实际技能父目录 |
+
+**独立命令行**无需安装任何助手。在仓库根目录试试：
 
 ```sh
-zsh install.command --setup
+~/.local/bin/read-video --file examples/demo.srt
 ```
 
-这会通过 Homebrew 补装缺少的 yt-dlp、FFmpeg 和 [whisper.cpp](https://formulae.brew.sh/formula/whisper.cpp)，下载并校验 [Whisper small 多语言模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin)（约 465 MiB）。已有模型通过校验即可复用，校验失败时保留原文件。
-
-**离线安装**，适合先试用字幕，或已自行准备好依赖的用户
-
-```sh
-zsh install.command
-```
-
-只编译和安装技能。缺少转写依赖时会列出提示，仍能导入本地字幕。两种方式都支持 `CODEX_HOME`，默认只在 `~/.codex/skills/video-transcript/` 中安装 `SKILL.md` 和 `scripts/read-video`。
-
-## 先试一条
-
-在解压后的目录中运行以下命令。测试只读取示例字幕，在临时目录生成文稿。
-
-```sh
-CLI="${CODEX_HOME:-$HOME/.codex}/skills/video-transcript/scripts/read-video"
-demo=$(mktemp -d)
-"$CLI" --dot --offline --file examples/demo.srt --output "$demo"
-```
-
-成功后终端只打印一行以 `transcript.txt` 结尾的路径。重复执行最后一行，应该得到同一路径。
-
-## 在 Dot 或 Codex 中提问
-
-让助手连接安装了技能的 Mac，允许其运行本地命令并访问文稿目录。若没有发现新技能，重新打开应用或新建对话。把这段约定发给助手一次。
-
-> 以后我单独发 B 站或 YouTube 视频链接时，请用 video-transcript 技能的 --dot 模式取稿，把文稿作为本对话的问答资料。取稿时只确认是否就绪，不发文件、路径或总结。等我提问再按需查原文，回答时附上时间码。如果我要求导入 Dot，只有确认导入的副本可读后才说已导入。
-
-接着发送你有权处理的单条视频链接。B 站请用完整视频地址，分 P 保留 `?p=2`。可以继续问「他在 03:20 前后说了什么？」或「列出每个建议，附上时间码」。
+默认返回 JSON，`txt` 是逐字稿路径。加 `--agent` 只输出 TXT 绝对路径，兼容原来的 `--dot`。更多示例见[命令行指南](docs/cli.md)。
 
 ## 文件与隐私
 
-默认保存在 `~/Movies/VideoTranscript/视频标题/`，同名新稿会另建目录。
+默认保存在 `~/Movies/VideoTranscript/视频标题/`，同名新稿会另建目录。各助手与独立命令行共享本机文稿库和默认模型。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -74,12 +65,12 @@ demo=$(mktemp -d)
 | `audio.m4a` | 有可用音轨时保留，方便回听和重新听写 |
 | `.record.json` | 本地缓存索引，含来源及路径，建议保留 |
 
-Swift 工具不会把音频或文稿上传到 Dot。联网取稿会访问视频平台。通过助手阅读文稿会把所读内容交给相应模型处理，具体取决于宿主服务。只保留本机引用时，追问需要 Mac 在线且助手仍有访问权限。处理敏感材料可只在终端使用 `--offline`。
+Swift 工具在本机处理语音，不向助手上传音频或文稿。联网取稿会访问视频平台。使用助手阅读文稿时，所读内容可能交给相应模型处理。本机文稿需要 Mac 在线且助手仍有访问权限。敏感材料可以单独在终端用 `--offline` 处理。
 
 仅处理有权使用的内容。工具不读取浏览器 Cookie，不支持受限视频、直播或整套播放列表。平台可能限制下载，尤其是需要登录或额外脚本环境的 YouTube 视频。可改用本地文件。自动转录可能有错漏，无法识别仅在画面中出现的信息。
 
 ## 更新与卸载
 
-在新版本目录重复安装即可。上一版技能自动备份到 `${CODEX_HOME:-$HOME/.codex}/skill-backups/`。卸载时将技能目录移到废纸篓即可。文稿、模型、备份和共享的命令行工具会保留。
+在新版本目录选择同一目标重新安装即可。安装器会备份上一版，保留已有文稿。各平台目录、卸载和排错方式见[安装位置与卸载](docs/cli.md#安装位置与卸载)。
 
 本仓库的代码使用 [MIT 许可证](LICENSE)。外部程序、模型和用户提供的内容各自适用其原有许可。

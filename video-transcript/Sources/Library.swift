@@ -1,6 +1,13 @@
 import Foundation
 
-let library = fm.homeDirectoryForCurrentUser.appendingPathComponent("Movies/VideoTranscript")
+// Match the installer's $HOME even when Foundation resolves the login account's home.
+let userHome: URL = {
+    if let home = ProcessInfo.processInfo.environment["HOME"], home.hasPrefix("/") {
+        return URL(fileURLWithPath: home, isDirectory: true)
+    }
+    return fm.homeDirectoryForCurrentUser
+}()
+let library = userHome.appendingPathComponent("Movies/VideoTranscript")
 
 func identity(_ link: URL?, _ file: URL?) throws -> String {
     if let link {

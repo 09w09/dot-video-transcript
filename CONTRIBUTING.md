@@ -41,3 +41,16 @@ mkdir -p dist
 git archive --format=zip --prefix=video-transcript/ -o dist/video-transcript.zip HEAD
 shasum -a 256 dist/video-transcript.zip
 ```
+
+## 技能与接口 · Skill and CLI contracts
+
+技能元数据遵循 [Agent Skills Specification](https://agentskills.io/specification)。改动元数据时可用官方 [skills-ref](https://github.com/agentskills/agentskills/tree/main/skills-ref) 运行 `skills-ref validate video-transcript`，无需为普通用户安装校验器。
+
+The Swift program is independent of the assistant. To build and test it without installing a skill, run the following from the repository root.
+
+```sh
+zsh video-transcript/scripts/build.zsh
+video-transcript/scripts/read-video --offline --file examples/demo.srt --output "$(mktemp -d)"
+```
+
+Keep host-specific paths in the installer. The default interface returns JSON on stdout. Both `--agent` and the legacy `--dot` return a single TXT path and skip platform captions when going online. All modes reuse the same archive. The offline suite checks fresh and legacy discovery, multiple targets, a custom home directory, conflict handling and shared transcripts.

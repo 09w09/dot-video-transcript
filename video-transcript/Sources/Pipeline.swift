@@ -6,8 +6,6 @@ struct Failure: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
-func log(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
-
 private var interrupted: sig_atomic_t = 0
 func handleStop() {
     signal(SIGINT) { _ in interrupted = 1 }
@@ -52,11 +50,7 @@ struct Pipeline {
     let language: String
     let model: URL
     let forceAudio: Bool
-    let dot: Bool
-
-    private func report(_ line: String) {
-        if !dot { log(line) }
-    }
+    let report: ((String) -> Void)?
 
     private func run(_ name: String, _ args: [String], timeout: Double = 0) throws -> URL {
         try checkStop()
@@ -97,13 +91,13 @@ struct Pipeline {
                 try checkStop()
                 throw Failure("\(name) 超时，请检查网络或改用本地文件。")
             }
-            if !dot, name == "whisper-cli", let data = try? progress?.read(upToCount: 8192),
+            if let report, name == "whisper-cli", let data = try? progress?.read(upToCount: 8192),
                 let line = String(decoding: data, as: UTF8.self).split(separator: "\n").last(where: {
                     $0.contains("progress = ")
                 }),
                 let percent = line.split(separator: " ").last
             {
-                log("Whisper \(percent)")
+                report("Whisper \(percent)")
             }
             Thread.sleep(forTimeInterval: 0.12)
         }
@@ -158,7 +152,7 @@ struct Pipeline {
         guard readableModel(model) else {
             throw Failure("Whisper 模型不可用 \(model.path)。请用 --model 指定 ggml 模型。")
         }
-        report("FFmpeg · 提取单声道 16 kHz 音频")
+        report?("FFmpeg · 提取单声道 16 kHz 音频")
         let wav = temp.appendingPathComponent("speech.wav")
         let stats = try run(
             "ffmpeg",
@@ -170,7 +164,7 @@ struct Pipeline {
             $0.hasPrefix("out_time_us=")
         }
         let seconds = us.flatMap { Double($0.dropFirst("out_time_us=".count)) }.map { $0 / 1e6 }
-        report("Whisper · 本机转写 \(model.lastPathComponent)")
+        report?("Whisper · 本机转写 \(model.lastPathComponent)")
         let stem = temp.appendingPathComponent("speech")
         var args = [
             "-m", model.path, "-f", wav.path, "-l", language, "-t", "4", "-mc", "96",
@@ -184,7 +178,7 @@ struct Pipeline {
             cues: rows, duration: duration ?? seconds, decodedSeconds: seconds, audio: input)
     }
 
-    func online(_ url: URL) throws -> Document {
+    func online(_ url: URL, directAudio: Bool) throws -> Document {
         let site = url.host == "www.youtube.com" ? "youtube" : "bilibili"
         let standard = [
             "--ignore-config", "--no-plugin-dirs", "--no-cookies", "--no-cookies-from-browser",
@@ -212,7 +206,7 @@ struct Pipeline {
             return audio
         }
         func download() throws -> URL {
-            report("yt-dlp · 获取独立音轨")
+            report?("yt-dlp · 获取独立音轨")
             _ = try fetch(audioArgs, timeout: 600)
             return try downloadedAudio()
         }
@@ -221,7 +215,7 @@ struct Pipeline {
                 throw Failure("需要 FFmpeg、whisper-cli 和本地 ggml 模型，请运行 --check。")
             }
         }
-        if dot {
+        if directAudio {
             // Get title and duration in the same request as the audio. No subtitle probe.
             try checkTools()
             let info = try fetch(audioArgs + ["--no-simulate", "--print", "after_move:%(.{title,duration})j"], timeout: 600)
@@ -230,7 +224,7 @@ struct Pipeline {
             return try transcribe(audio, title: meta.title, streamed: true, duration: meta.duration)
         }
 
-        log("yt-dlp · 读取单条视频信息")
+        report?("yt-dlp · 读取单条视频信息")
         let info = try fetch([
             "--simulate", "--write-subs", "--write-auto-subs", "--print",
             "%(.{title,duration,language,subtitles,automatic_captions})j",
@@ -238,7 +232,7 @@ struct Pipeline {
         let meta = try metadata(info)
         if !forceAudio, let track = meta.track(for: language) {
             do {
-                log("yt-dlp · 读取 \(track.code) 字幕")
+                report?("yt-dlp · 读取 \(track.code) 字幕")
                 _ = try fetch([
                     "--skip-download", track.auto ? "--write-auto-subs" : "--write-subs",
                     "--sub-langs", "^\(track.code)$", "--sub-format", "srt/vtt/json",
@@ -257,7 +251,7 @@ struct Pipeline {
                 return doc
             } catch {
                 try checkStop()
-                log("字幕不可用，改试独立音轨。\(error.localizedDescription)")
+                report?("字幕不可用，改试独立音轨。\(error.localizedDescription)")
             }
         }
         try checkTools()

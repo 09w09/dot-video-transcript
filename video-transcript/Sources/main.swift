@@ -1,14 +1,56 @@
 import Foundation
 
 let usage = """
-    read-video --link URL [--dot] [--offline] [--transcribe] [--folder 本地字幕目录]
-    read-video --file 音视频或字幕 [--link 原视频地址]
-    链接默认先复用文稿，未命中才联网。--offline 只使用本机资料，--file 始终离线。
-    --dot 仅返回 TXT 路径，未命中时直接取音轨听写。默认输出完整 JSON。
-    可选 --output 输出目录（默认 ~/Movies/VideoTranscript）  --lang auto|zh|en|ja|ko  --model 模型路径
-         --transcribe 重新听写，优先使用归档音频   --check 查看依赖
+    用法
+      read-video --file 音视频或字幕 [--link 原视频地址] [选项]
+      read-video --link 视频地址 [选项]
+      read-video --check [--model 模型路径]
+
+    --file 始终离线，支持 SRT、VTT、TXT、JSON 字幕和本地音视频。
+    --link 支持 B 站和 YouTube 单条视频。先查本机文稿和字幕，未命中才联网。
+    默认优先尝试平台字幕，向标准输出写入 JSON，进度和错误写入标准错误。
+
+    选项
+      --agent        只输出 TXT 绝对路径，联网时直接取音轨听写。兼容旧参数 --dot。
+      --offline      禁止联网
+      --transcribe   跳过文稿和字幕，优先用归档音频重新听写
+      --folder 目录   本地字幕搜索目录（默认当前目录）
+      --output 目录   文稿库（默认 ~/Movies/VideoTranscript）
+      --lang 语言     auto（默认）、zh、en、ja、ko
+      --model 路径    指定本地 Whisper GGML 模型
+      --check        检查本地字幕、音视频和在线音轨转写所需的依赖
+      --help, -h     查看用法
     """
-let defaultModel = fm.homeDirectoryForCurrentUser.appendingPathComponent(".cache/whisper/ggml-small.bin")
+let defaultModel = userHome.appendingPathComponent(".cache/whisper/ggml-small.bin")
+
+func log(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+
+func checkDependencies(_ model: URL) throws {
+    var missing = [String]()
+    for name in ["yt-dlp", "ffmpeg", "whisper-cli"] {
+        if let exe = tool(name) {
+            print("✓ \(exe.path)")
+        } else {
+            print("缺少 \(name)")
+            missing.append(name)
+        }
+    }
+    if readableModel(model) {
+        print("✓ \(model.path)")
+    } else {
+        print("模型不可用 \(model.path)")
+        missing.append("Whisper 模型")
+    }
+    func status(_ required: [String]) -> String {
+        required.isEmpty ? "可用" : "缺少 " + required.joined(separator: "、")
+    }
+    let missingLocal = missing.filter { $0 != "yt-dlp" }
+    print("本地字幕导入　可用")
+    print("本地音视频转写　\(status(missingLocal))")
+    print("在线音轨转写　\(status(missing))")
+    if !missingLocal.isEmpty { throw Failure("依赖未齐，仍可导入本地字幕。") }
+    if !missing.isEmpty { throw Failure("缺少 yt-dlp，仍可导入字幕和转写本地音视频。") }
+}
 
 func escaped(_ string: String) -> String {
     string.split(whereSeparator: \.isNewline).joined(separator: " ")
@@ -16,7 +58,9 @@ func escaped(_ string: String) -> String {
         .replacingOccurrences(of: #"[\\*\x60_\[\]~|]"#, with: #"\\$0"#, options: .regularExpression)
 }
 
-func save(_ doc: Document, to root: URL, source: URL?, since start: Date, key: String, pipeline: Pipeline) throws {
+func save(_ doc: Document, to root: URL, source: URL?, since start: Date, key: String, pipeline: Pipeline) throws
+    -> (path: String, json: Data)
+{
     var warnings = [doc.audioWarning].compactMap { $0 }
     var cues = doc.cues
     if let limit = doc.decodedSeconds, limit > 0, cues.contains(where: { $0.end > limit }) {
@@ -105,7 +149,7 @@ func save(_ doc: Document, to root: URL, source: URL?, since start: Date, key: S
         let json = try JSONSerialization.data(
             withJSONObject: info, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try json.write(to: dir.appendingPathComponent(".record.json"), options: .atomic)
-        print(pipeline.dot ? txt.path : String(decoding: json, as: UTF8.self))
+        return (txt.path, json)
     } catch {
         try? fm.removeItem(at: dir)
         throw error
@@ -116,52 +160,41 @@ func main() throws {
     let start = Date()
     var options: [String: String] = [:]
     var args = CommandLine.arguments.dropFirst()
-    while let key = args.popFirst() {
+    while let argument = args.popFirst() {
+        let key = argument == "--dot" ? "--agent" : argument
         guard options[key] == nil else { throw Failure("重复参数 \(key)") }
         switch key {
         case "--help", "-h":
             print(usage)
             return
-        case "--dot", "--offline", "--authorized-online", "--transcribe", "--check": options[key] = "yes"
+        case "--agent", "--offline", "--authorized-online", "--transcribe", "--check": options[key] = "yes"
         case "--link", "--file", "--lang", "--model", "--output", "--folder":
             guard let value = args.popFirst(), !value.isEmpty, !value.hasPrefix("--") else {
                 throw Failure("\(key) 缺少参数")
             }
             options[key] = value
-        default: throw Failure(usage)
+        default:
+            guard key.hasPrefix("-") else { throw Failure("请在链接前加 --link，在本地文件前加 --file。") }
+            throw Failure("未知参数 \(key)。请运行 read-video --help 查看用法。")
         }
     }
     func path(_ key: String) -> URL? { options[key].map { URL(fileURLWithPath: $0).standardizedFileURL } }
     let model = path("--model") ?? defaultModel
     if options["--check"] != nil {
-        var ok = true
-        for name in ["yt-dlp", "ffmpeg", "whisper-cli"] {
-            if let exe = tool(name) {
-                print("✓ \(exe.path)")
-            } else {
-                print("缺少 \(name)")
-                ok = false
-            }
-        }
-        if readableModel(model) {
-            print("✓ \(model.path)")
-        } else {
-            print("模型不可用 \(model.path)")
-            ok = false
-        }
-        if !ok { throw Failure("依赖未齐，仍可导入本地字幕。") }
-        return
+        return try checkDependencies(model)
     }
     let link = options["--link"].flatMap(Subtitles.source)
     if options["--link"] != nil && link == nil { throw Failure("请提供 B 站或 YouTube 单条视频的完整地址。") }
     let language = options["--lang"] ?? "auto"
-    guard ["auto", "zh", "en", "ja", "ko"].contains(language) else { throw Failure(usage) }
+    guard ["auto", "zh", "en", "ja", "ko"].contains(language) else {
+        throw Failure("--lang 仅支持 auto、zh、en、ja、ko。")
+    }
     // standardizedFileURL strips /private only after the directory exists.
     // Use a stable absolute path before and after the first write.
     let root = options["--output"].map { URL(fileURLWithPath: $0, isDirectory: true).absoluteURL } ?? library
     let file = path("--file")
     let key = try identity(link, file)
-    let dot = options["--dot"] != nil
+    let agent = options["--agent"] != nil
     let forceAudio = options["--transcribe"] != nil
     // Legacy callers may still pass --authorized-online. Offline always wins.
     let offline = options["--offline"] != nil || file != nil
@@ -175,7 +208,7 @@ func main() throws {
     func returnCached() throws -> Bool {
         guard !forceAudio, !explicitImport, fm.fileExists(atPath: root.path),
             var hit = try existing(key, in: root) else { return false }
-        if dot, let path = hit["txt"] as? String {
+        if agent, let path = hit["txt"] as? String {
             print(path)
             return true
         }
@@ -206,14 +239,14 @@ func main() throws {
     let tmp = fm.temporaryDirectory.appendingPathComponent("video-transcript-" + UUID().uuidString)
     try fm.createDirectory(at: tmp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     defer { try? fm.removeItem(at: tmp) }
-    let pipeline = Pipeline(temp: tmp, language: language, model: model, forceAudio: forceAudio, dot: dot)
+    let pipeline = Pipeline(temp: tmp, language: language, model: model, forceAudio: forceAudio, report: agent ? nil : log)
     let doc: Document
     if let file {
         doc = try pipeline.local(file)
-    } else if forceAudio || (dot && !offline), let prior = try existing(key, in: root, requireAudio: true),
+    } else if forceAudio || (agent && !offline), let prior = try existing(key, in: root, requireAudio: true),
         let audio = prior["audio"] as? String
     {
-        if !dot { log("Whisper · 复用归档音频，重新听写") }
+        pipeline.report?("Whisper · 复用归档音频，重新听写")
         doc = try pipeline.local(URL(fileURLWithPath: audio), title: prior["title"] as? String)
     } else if let link {
         let local = pipeline.forceAudio ? nil : Subtitles.matching(link, folder: folder)
@@ -222,13 +255,14 @@ func main() throws {
         } else if offline {
             throw offlineMiss
         } else {
-            doc = try pipeline.online(link)
+            doc = try pipeline.online(link, directAudio: agent)
         }
     } else {
         throw Failure(usage)
     }
     try checkStop()
-    try save(doc, to: root, source: link, since: start, key: key, pipeline: pipeline)
+    let result = try save(doc, to: root, source: link, since: start, key: key, pipeline: pipeline)
+    print(agent ? result.path : String(decoding: result.json, as: UTF8.self))
 }
 
 handleStop()

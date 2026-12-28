@@ -71,24 +71,27 @@ cmp expected calls
 grep -qi 'country' "$(field retry.json txt)"
 print 'Passed offline miss, automatic XML fallback, cache hit and offline re-transcription.'
 
-# Dot uses a clean library, gets metadata with the audio and emits only one file path.
-function run_dot() {
-  ./read-video --link "https://www.bilibili.com/video/BV1aBC23De45" --dot --lang en --output "$tmp/dot" "$@"
+# The assistant gets metadata with the audio and emits only one file path.
+run_assistant() {
+  ./read-video --link "https://www.bilibili.com/video/BV1aBC23De45" --lang en --output "$tmp/agent" "$@"
 }
-run_dot > handoff 2> session.log
+run_assistant --agent > handoff 2> session.log
 echo direct >> expected
 cmp expected calls
 [[ ! -s session.log && $(wc -l < handoff) -eq 1 ]]
 txt=$(<handoff)
 [[ -s "$txt" && -s "${txt:h}/audio.m4a" ]]
 grep -qi 'country' "$txt"
-run_dot --model "$tmp/missing-model" > cached 2> session.log
-cmp expected calls
-cmp handoff cached
-[[ ! -s session.log ]]
+for mode in --dot --agent; do
+  run_assistant "$mode" --model "$tmp/missing-model" > cached 2> session.log
+  cmp expected calls
+  cmp handoff cached
+  [[ ! -s session.log ]]
+done
 mv "$txt" "${txt:h}/saved.txt"
-run_dot > recovered 2> session.log
+run_assistant --dot > recovered 2> session.log
 cmp expected calls
-grep -qi 'country' "$(<recovered)"
-[[ ! -s session.log ]]
-print 'Passed single audio fetch, silent Dot handoff, cache + archived audio recovery.'
+[[ ! -s session.log && $(wc -l < recovered) -eq 1 ]]
+txt=$(<recovered)
+grep -qi 'country' "$txt"
+print 'Passed single audio fetch, silent --agent/--dot handoff, cache and archived audio recovery.'

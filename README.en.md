@@ -1,43 +1,55 @@
 # Video Transcript for macOS
 
-[中文](README.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+[中文](README.md) · [CLI guide in Chinese](docs/cli.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
-Turn a Bilibili or YouTube link, local recording or subtitle file into a searchable transcript. Ask Dot or Codex follow-up questions with timestamps, or use the command line on its own.
+Turn a single Bilibili or YouTube link, a local recording or a subtitle file into a searchable transcript. Ask Codex or Claude Code questions with timestamps, or use the command line independently.
 
-## Quick start
+## First run
 
-Download and extract the repository ZIP. Open Terminal in the extracted folder. Install Apple's command line tools with `xcode-select --install` if Swift is missing.
+1. Download and extract the repository ZIP. Double-click `install.command`. Alternatively, type `zsh ` in Terminal, drag the file into the window and press Return.
+2. Choose **1** for Codex, **2** for Claude Code or **3** for the standalone CLI. Press Return for an offline build, or type `y` for full setup.
+3. The installer imports [a sample subtitle](examples/demo.srt) in a temporary folder and prints a line starting with `[00:04]`. Look for `✓ 已安装` and the installed path. Prompts, CLI diagnostics and skill instructions are in Chinese.
 
-For video and audio, install [Homebrew](https://brew.sh/) if needed and run
+You need macOS and Swift. If missing, run `xcode-select --install`, wait for Apple's command line tools to finish installing, then rerun the installer.
 
-```sh
-zsh install.command --setup
-```
+An offline build can import SRT, VTT, TXT and supported JSON files with no model or Homebrew. It can also use existing speech tools. Full setup uses [Homebrew](https://brew.sh/) for missing tools (yt-dlp, FFmpeg and whisper.cpp) and downloads the [multilingual small model](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin) if missing (about 465 MiB). It verifies SHA-256 and preserves any existing file that fails verification.
 
-This installs missing dependencies (yt-dlp, FFmpeg and [whisper.cpp](https://formulae.brew.sh/formula/whisper.cpp)) and downloads the [multilingual small model](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin) into `~/.cache/whisper/` if missing. It verifies the model's SHA-256 checksum. Allow about 465 MiB for the model.
+## Ask your first question
 
-For an offline build, run `zsh install.command` without the flag. Local subtitle import works even if the speech tools are missing. Try the sample twice to verify the returned path stays the same.
+Give the assistant access to local commands and the transcript folder on your Mac. Start a new conversation and include the absolute path to `examples/demo.srt` with one of these prompts.
 
-```sh
-CLI="${CODEX_HOME:-$HOME/.codex}/skills/video-transcript/scripts/read-video"
-demo=$(mktemp -d)
-"$CLI" --dot --offline --file examples/demo.srt --output "$demo"
-```
+- **Codex** — `Use $video-transcript to tell me why the departure time changed. Cite the timestamp.`
+- **Claude Code** — `/video-transcript Why did the departure time change? Cite the timestamp.`
 
-## Ask about a video
+The answer should mention **[00:04]** and the afternoon thunderstorms that prompted a 7 a.m. start. For a real video, include the URL and your question. Keep the `?p=2` part for a specific Bilibili episode. To prepare transcripts without a summary, tell Dot or your assistant once per conversation:
 
-Connect Dot or Codex to the Mac and allow it to run the installed tool and read the transcript directory. Start a new conversation if needed. Try this instruction, then send a single video URL.
+> When I send just a Bilibili or YouTube link, use video-transcript and confirm when ready. Wait for my question, then read the relevant passages and cite timestamps.
 
-> When I send a Bilibili or YouTube link, use video-transcript in --dot mode. Keep the transcript as a source for this conversation. Just confirm when ready. Wait for my question, then read the relevant passages and cite timestamps. Don't send me attachments or a summary unless I ask.
+## Install from Terminal
 
-The CLI prints only the path in `--dot` mode. It reuses cached transcripts, ignoring playback position but keeping Bilibili parts separate. On a cache miss requiring network access it requests a separate audio track and transcribes it on the Mac. Without `--dot` the CLI tries platform captions first and returns JSON. Run `"$CLI" --help` for options. CLI messages and the skill instructions are in Chinese.
+From the extracted folder, choose one command. For an offline build replace `--setup` with `--offline`. Use `zsh install.command --check` for a read-only preflight.
+
+| Target | Command |
+| --- | --- |
+| [Codex](https://developers.openai.com/codex/skills/) | `zsh install.command --target codex --setup` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `zsh install.command --target claude --setup` |
+| Standalone CLI | `zsh install.command --target cli --setup` |
+| Other [Agent Skills](https://agentskills.io/specification) hosts | `zsh install.command --skills-dir "$HOME/other-host/skills" --setup` (replace the parent directory) |
+
+For the standalone CLI, run `~/.local/bin/read-video --file examples/demo.srt`. The default output is JSON. For online videos it tries platform captions first. Use `--agent` (legacy alias `--dot`) to print only the TXT path and fetch audio directly when a download is needed. All modes share the cache. For more options use `~/.local/bin/read-video --help`.
 
 ## Privacy and limitations
 
-The archive under `~/Movies/VideoTranscript/` contains TXT, Markdown, a hidden cache record, timed SRT when available and audio when obtained. The CLI does not upload transcripts to Dot. Reading them through an assistant may send text to its model. The Mac must stay accessible for local follow-ups. For private offline use, run the CLI with `--offline` and keep the files out of the assistant.
+The archive under `~/Movies/VideoTranscript/` contains TXT, Markdown, a hidden cache record, timed SRT when available and audio when obtained. The CLI processes speech locally. Reading transcripts through an assistant may send text to its model. The Mac must stay accessible for local follow-ups. For private offline use, run the CLI with `--offline` and keep the files out of the assistant.
 
 Only process content you have permission to use. Platform restrictions, login requirements, missing audio tracks and live streams may prevent downloads. Try a local file with `--file`. Transcription may contain errors and cannot describe silent visuals.
 
-Re-run the installer to upgrade. Previous versions go to `${CODEX_HOME:-$HOME/.codex}/skill-backups/`. To uninstall, move the installed `skills/video-transcript` folder to the Trash. Your archive, model, dependencies and backups remain.
+## Update or remove
+
+Run the installer again for the same target to upgrade. To uninstall, move the installed files below to the Trash. Your transcripts, model, shared dependencies and backups remain.
+
+- Codex installs in `~/.agents/skills/video-transcript`. An explicit `CODEX_HOME` takes priority. Existing `~/.codex/skills/video-transcript` installs are upgraded in place if the new location is absent.
+- Claude Code uses `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/video-transcript`. Each skill backup goes into `skill-backups` next to its skills parent directory.
+- The CLI uses `~/.local/bin/read-video` and `~/.local/libexec/video-transcript/`. Backups go to `~/.local/video-transcript-backups/`. The installer leaves shell startup files unchanged.
 
 The [MIT license](LICENSE) covers this project's code. Tools, models and media retain their respective licenses.
