@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install only the Dot skill. No admin rights or compiler required."""
 import argparse
+import hashlib
 from datetime import datetime
 import os
 from pathlib import Path
@@ -9,9 +10,43 @@ import subprocess
 import sys
 import tempfile
 import uuid
+import urllib.request
 
 ROOT=Path(__file__).resolve().parent
 SRC=ROOT/"video-transcript"
+MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"
+MODEL_SHA="1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+
+
+def digest(path):
+    h=hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda:stream.read(1024*1024),b""): h.update(block)
+    return h.hexdigest()
+
+
+def setup():
+    sys.path.insert(0,str(SRC/"scripts"))
+    from pipeline import tool, DEFAULT_MODEL
+    missing=[name for name in ("yt-dlp","ffmpeg","whisper-cli") if not tool(name)]
+    if missing: raise RuntimeError("缺少："+", ".join(missing)+"。请根据 README 安装并加入 PATH。")
+    model=DEFAULT_MODEL
+    if model.exists() or model.is_symlink():
+        if not model.is_file() or digest(model)!=MODEL_SHA:
+            raise RuntimeError("模型校验失败，未覆盖："+str(model))
+    else:
+        model.parent.mkdir(parents=True,exist_ok=True)
+        fd,name=tempfile.mkstemp(prefix="ggml-small-",dir=model.parent)
+        os.close(fd); tmp=Path(name)
+        try:
+            print("下载 Whisper small 多语言模型（约 465 MiB）…")
+            with urllib.request.urlopen(MODEL_URL,timeout=60) as response,tmp.open("wb") as out:
+                while chunk:=response.read(1024*1024): out.write(chunk)
+            if digest(tmp)!=MODEL_SHA: raise RuntimeError("模型 SHA-256 校验失败。")
+            os.link(tmp,model)
+        finally: tmp.unlink(missing_ok=True)
+    print("✓ 工具与 Whisper small 模型可用。")
+
 
 def main():
     parser=argparse.ArgumentParser(description="安装 Dot video-transcript Skill")
@@ -23,12 +58,8 @@ def main():
     a=parser.parse_args()
     if a.check:
         return subprocess.call([sys.executable,str(SRC/"scripts/read_video.py"),"--check"])
-    if a.setup:
-        subprocess.check_call([sys.executable,str(ROOT/"setup.py")])
-    base=Path(os.environ.get("CODEX_HOME",str(Path.home()/".agents")))/"skills"
-    legacy=Path.home()/".codex/skills"
-    if not a.skills_dir and "CODEX_HOME" not in os.environ and not (base/"video-transcript").exists() and (legacy/"video-transcript/SKILL.md").is_file(): base=legacy
-    base=(a.skills_dir or base).expanduser().absolute()
+    if a.setup: setup()
+    base=(a.skills_dir or Path.home()/".agents/skills").expanduser().absolute()
     target=base/"video-transcript"
     if target.resolve()==SRC.resolve() or target.is_symlink(): raise RuntimeError("不能覆盖项目源码或符号链接。")
     if target.exists() and (not target.is_dir() or not (target/"SKILL.md").is_file()): raise RuntimeError("安装位置已有其他文件，保留原样。")
@@ -38,9 +69,6 @@ def main():
         shutil.copy2(SRC/"SKILL.md",stage/"SKILL.md")
         (stage/"scripts").mkdir()
         for file in (SRC/"scripts").glob("*.py"): shutil.copy2(file,stage/"scripts"/file.name)
-        # Portable Python entry plus legacy Unix command.
-        for name in ("read-video","read-video.cmd"):
-            shutil.copy2(SRC/"scripts"/name,stage/"scripts"/name)
         sample=ROOT/"examples/demo.srt"
         subprocess.check_call([sys.executable,str(stage/"scripts/read_video.py"),"--file",str(sample),"--agent","--offline","--output",str(Path(tmp)/"test")],stdout=subprocess.DEVNULL)
         backup=None
@@ -53,7 +81,7 @@ def main():
             raise
     print("✓ 离线示例通过")
     print("✓ 已安装："+str(target))
-    if backup: print("旧版备份："+str(backup))
+    if backup: print("安装备份："+str(backup))
     return 0
 
 if __name__=="__main__":

@@ -1,13 +1,7 @@
 # Local copies, release archives and generated build output
-/.local-backup/
 /dist/
 *.zip
 .DS_Store
-.build/
-.swiftpm/
-*.dSYM/
-video-transcript/scripts/read-video
-video-transcript/scripts/.build-*/
 
 # Secrets, downloads and personal archives
 .env
@@ -39,7 +33,6 @@ VideoTranscript/
 !examples/demo.srt
 
 # Portable Python backend
-!video-transcript/scripts/read-video
 __pycache__/
 *.pyc
 

@@ -19,8 +19,7 @@ class Portable(Fixture):
         self.assertTrue(path.is_absolute()); self.assertEqual(p.stderr,''); self.assertIn('原句',path.read_text(encoding='utf-8'))
         self.assertIn('p=2&t=1',path.with_suffix('.md').read_text(encoding='utf-8'))
         self.assertTrue(path.with_suffix('.srt').is_file()); self.sub.unlink()
-        for mode in ('--agent','--dot'):
-            self.assertEqual(self.call(mode,'--link',LINK,'--offline','--model','missing').stdout.strip(),str(path))
+        self.assertEqual(self.call('--agent','--link',LINK,'--offline','--model','missing').stdout.strip(),str(path))
         self.assertTrue(json.loads(self.call('--link',LINK,'--offline').stdout)['cached'])
         self.call('--link',LINK.replace('p=2','p=3'),'--offline',ok=False)
         self.call('--file',self.sub,'--link',LINK,ok=False)
@@ -30,8 +29,13 @@ class Portable(Fixture):
         for name,content in [('bad.srt','00:00:03,000 --> 00:00:02,000\n倒序。'),('bad.vtt','[00:01] 缺少结束时间'),('bad.json','no json')]:
             f=self.root/name; f.write_text(content,encoding='utf-8'); self.call('--file',f,ok=False)
     def test_offline_and_host_validation(self):
-        p=self.call('--link',LINK,'--offline','--authorized-online',ok=False); self.assertIn('未联网',p.stderr); self.assertFalse(self.lib.exists())
+        p=self.call('--link',LINK,'--offline',ok=False); self.assertIn('未联网',p.stderr); self.assertFalse(self.lib.exists())
         self.call('--link','https://www.bilibili.com.evil.example/video/BV1aBC23De45','--offline',ok=False)
+    def test_only_supported_cli(self):
+        result=self.call('--help').stdout
+        self.assertNotIn('--dot',result)
+        self.assertNotIn('--authorized-online',result)
+        self.assertIn('--agent',result)
     def test_quality_warning(self):
         f=self.root/'重复.txt'; f.write_text('Repeated sentence.\n'*4,encoding='utf-8')
         for i in range(2):
@@ -39,13 +43,14 @@ class Portable(Fixture):
     def test_install(self):
         target=self.root/'skills'; p=subprocess.run([sys.executable,str(ROOT/'install.py'),'--offline','--skills-dir',str(target)],capture_output=True,encoding='utf-8',env={**os.environ,'PYTHONUTF8':'1'})
         self.assertEqual(p.returncode,0,p.stderr); installed=target/'video-transcript'; self.assertTrue((installed/'SKILL.md').is_file()); self.assertTrue((installed/'scripts/read_video.py').is_file())
+        self.assertEqual({f.name for f in (installed/'scripts').iterdir() if f.is_file()},{'read_video.py','pipeline.py','subtitles.py'})
         p=subprocess.run([sys.executable,str(installed/'scripts/read_video.py'),'--file',str(self.sub),'--output',str(self.lib)],capture_output=True,encoding='utf-8'); self.assertEqual(p.returncode,0,p.stderr)
 
-class Compatibility(Fixture):
-    def test_reject_legacy_cache(self):
-        folder=self.lib/'旧视频'; folder.mkdir(parents=True)
-        (folder/'transcript.txt').write_text('[00:00] 以前的文稿',encoding='utf-8')
-        (folder/'.record.json').write_text(json.dumps({'key':LINK,'saved':42,'txt':'/old/Mac/path','source':LINK}),encoding='utf-8')
+class Library(Fixture):
+    def test_reject_unversioned_record(self):
+        folder=self.lib/'无效索引'; folder.mkdir(parents=True)
+        (folder/'transcript.txt').write_text('[00:00] fixture',encoding='utf-8')
+        (folder/'.record.json').write_text(json.dumps({'key':LINK,'saved':42,'txt':'/unavailable/transcript.txt','source':LINK}),encoding='utf-8')
         p=self.call('--agent','--link',LINK+'&t=9','--offline',ok=False)
         self.assertIn('未联网',p.stderr)
         self.assertTrue((folder/'transcript.txt').is_file())
