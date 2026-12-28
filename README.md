@@ -1,41 +1,142 @@
 # Dot Video Transcript
 
-专为 ChatGPT Dot 设计的跨平台视频逐字稿 Skill。macOS、Linux（包括 Dot 云电脑）、Windows 使用同一份 Python 核心。把视频链接发给 Dot，使用执行电脑上的 Whisper 转录，再在对话内按原文和时间码提问。无需付费转写 API，也无需为每次转录创建 Codex 编程任务；Dot 运行与问答仍受平台权限及用量规则约束。
+**让 ChatGPT Dot 读懂视频，而不必手动下载、转录和上传。**
 
-[English](README.en.md) · [命令行](docs/cli.md) · [开发测试](CONTRIBUTING.md) · [MIT](LICENSE)
+一个专为 ChatGPT Dot 设计的跨平台 Skill。支持 macOS、Linux（含 Dot 云电脑）和 Windows（待实机验证），统一使用 Python、yt-dlp、FFmpeg 和 whisper.cpp，无需 Swift、Xcode 或付费语音转写 API。
 
-## 安装
+[English](README.en.md) · [命令行与排错](docs/cli.md) · [开发与测试](CONTRIBUTING.md) · [MIT License](LICENSE)
 
-先安装 Python 3.10 或以上，从本项目下载或克隆源码并进入项目目录。
+## 它解决什么问题？
 
-| 系统 | 安装 Skill | 检查依赖 |
+看技术视频时，把不懂的内容交给 Dot 解释。你只需要发送视频链接，Dot 在选定电脑上准备带时间码的逐字稿，之后即可按原文提问。
+
+```text
+视频链接 → Dot 调用 Skill → 获取音轨 → 本机 Whisper 转录
+                         → 保存逐字稿 → Dot 按需检索、回答
+```
+
+- 不必每次新建 Codex 编程任务。
+- 一次转录，多次问答；同一视频再次发送时，优先复用新版缓存。
+- 转录运行在所选电脑上，不调用付费语音识别 API。
+- 支持 B 站（含分 P）、YouTube 单条视频、本地音视频与字幕；抖音属于实验性支持。
+
+## 选择在哪里运行
+
+| 运行位置 | 适合场景 | 实测状态 |
 |---|---|---|
-| macOS | `python3 install.py --offline`（也可双击 install.command） | `python3 install.py --check` |
-| Linux / Dot 云电脑 | `python3 install.py --offline` | `python3 install.py --check` |
-| Windows (PowerShell) | `python install.py --offline` | `python install.py --check` |
+| macOS 本机 | 已连接 Mac，追求较快转写 | ✅ 真机通过 |
+| Dot 云电脑（Linux） | 不想依赖自己的 Mac 在线 | ✅ 真机通过 |
+| 其他 Linux 电脑 | 已获准执行命令的 Linux 环境 | Linux 核心已验证 |
+| Windows | Windows 本机运行 | 代码已适配，实机未验证 |
 
-没有 Python 以外依赖也可以导入已有 SRT/VTT/TXT/JSON。默认安装到 ~/.agents/skills/video-transcript（已有 ~/.codex/skills 旧版时在原处更新；CODEX_HOME 环境变量可覆盖）。如 Dot 使用其他可发现目录，用 `--skills-dir` 指定绝对父目录。更新时备份旧版本，文稿不变。
+云端模式不需要连接自己的 Mac。两种模式都要求 Dot 在目标电脑上拥有执行命令、访问技能和文稿目录的权限。云电脑的文件保存时间取决于 Dot 环境；不同电脑的文稿不会自动同步。**无需新建 Codex 任务不等于保证不消耗任何 ChatGPT 用量**。
 
-### 完整视频转录
+### 路径一：在 Dot 云电脑使用（不连接本机）
 
-安装以下三个程序（在执行 Dot 工具的电脑上，加入 PATH）：
+把本仓库地址发给 Dot，并明确说明：
 
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation)：`python -m pip install -U yt-dlp`（macOS/Linux 用 python3，建议独立 venv 或 pipx）。
-- [FFmpeg](https://ffmpeg.org/download.html)：macOS 可用 `brew install ffmpeg`；Debian/Ubuntu 可用 `sudo apt install ffmpeg`；Windows 从官网下载对应构建，解压并将包含 ffmpeg.exe 的 bin 目录加入 PATH。
-- [whisper.cpp](https://github.com/ggml-org/whisper.cpp)：macOS 可用 `brew install whisper-cpp`；Linux / Windows 可从[官方 Releases](https://github.com/ggml-org/whisper.cpp/releases)获取适用版本，或使用 CMake 源码构建（`cmake -S . -B build`、`cmake --build build --config Release --target whisper-cli`），将 whisper-cli 或 whisper-cli.exe 加入 PATH。无管理员权限的环境可用用户目录安装，或指定绝对路径。
+> 请在你自己的 Linux 云电脑上安装 dot-video-transcript Skill，检查并补齐依赖。不要连接我的 Mac，也不要新建 Codex 任务。安装后直接用此 Skill 处理我发送的视频链接。
 
-依赖齐全后运行 `python3 install.py --setup`（Windows 用 `python`），自动下载并 SHA-256 校验官方 Whisper small 多语言模型（约 465 MiB）。若已拥有其他 GGML 模型，则离线安装并配置 `VIDEO_TRANSCRIPT_MODEL`，无需重复下载。macOS 自动使用 whisper.cpp 的默认加速后端；Linux/Windows 默认 CPU，可使用 `VIDEO_TRANSCRIPT_DEVICE=gpu` 启用已编译好的 GPU 后端。无 GPU 也能工作。
+Dot 需要在云电脑执行下面的安装流程，并使用该环境可写、可复用的技能和文稿目录。如果运行环境不提供持久目录或必要权限，应明确说明，不应假装安装成功。云电脑无管理员权限时，可以使用用户空间可执行程序，配置其绝对路径（见[命令行指南](docs/cli.md)）。
 
-### Dot 使用
+### 路径二：在个人电脑使用
 
-第一次告诉 Dot：「以后发送单条视频链接时，在已获准执行命令的电脑使用 video-transcript，只准备逐字稿并确认可提问，不提前全文阅读，不创建 Codex 任务。优先历史缓存。」如未能自动发现，提供安装器报告的 SKILL.md 位置。必须获得所选电脑的访问权限；安装 Skill 不会自动开通设备连接。
+在你希望执行转录的电脑上安装此 Skill，然后让 Dot 按官方方式连接这台电脑。首次连接需要适用的账号、客户端和用户授权；安装本项目不会自动建立连接。
 
-可先让 Dot 导入 [examples/demo.srt](examples/demo.srt) 验证。已有文稿默认留在该电脑，后续对话可按需检索。跨设备不自动同步。云电脑的持久性由 Dot 环境决定。
+## 安装 Skill
 
-支持 B 站单条视频（保留分 P）、YouTube 单条视频，以及抖音实验性支持（可能因平台访问限制失败）。只处理有权使用的内容；不读取浏览器 Cookie、不绕过限制；不支持受限视频、直播或整套播放列表。可导入获准使用的本地音视频和字幕替代。自动转写可能存在误识别。
+**要求 Python 3.10 或更高版本。** 从 [main 源码 ZIP](https://github.com/09w09/dot-video-transcript/archive/refs/heads/main.zip) 下载并解压，或运行：
 
-## 数据
+```sh
+git clone https://github.com/09w09/dot-video-transcript.git
+cd dot-video-transcript
+```
 
-默认目录：各平台用户目录下的 `Movies/VideoTranscript/`（旧文件保留，但不读取旧缓存）。可通过 `--output` 或 VIDEO_TRANSCRIPT_LIBRARY 指定其他位置。
+先安装外部依赖（如果只导入已有字幕，可跳过）。
 
-每条文稿含 transcript.txt、transcript.md、带时间信息时的 transcript.srt、可用时 audio.m4a 以及 .record.json 缓存索引。只复用当前版本索引（schemaVersion: 1），旧版索引不会命中或被删除；单独读取缓存不需要转写依赖。转写发生在所选设备，不向第三方转写 API 上传音频；Dot 阅读文稿时，所读文本仍可能传给模型。
+| 工具 | 用途 | 安装来源 |
+|---|---|---|
+| yt-dlp | 获取获准处理的在线视频音轨 | [官方安装方法](https://github.com/yt-dlp/yt-dlp#installation) |
+| FFmpeg | 音轨提取、格式转换 | [官方下载](https://ffmpeg.org/download.html) |
+| whisper.cpp | 本地语音识别 | [官方项目及 Releases](https://github.com/ggml-org/whisper.cpp/releases) |
+
+**macOS（Homebrew）**
+
+```sh
+brew install python yt-dlp ffmpeg whisper-cpp
+python3 install.py --setup
+```
+
+**Linux**
+
+若已安装 Python，使用适合发行版的软件包管理器安装 FFmpeg、yt-dlp 和 whisper.cpp，或从官方源码构建 whisper-cli。在无 sudo 权限的 Dot 云电脑上，可使用用户空间安装和绝对路径配置，不需要管理员权限。
+
+```sh
+python3 install.py --setup
+```
+
+**Windows（PowerShell，尚未实机验证）**
+
+安装 Python、yt-dlp、FFmpeg 和 whisper.cpp 的 Windows 版本，把包含可执行文件的目录加入 PATH。
+
+```powershell
+python install.py --setup
+```
+
+`--setup` **检查已有依赖并下载、校验 Whisper small 多语言模型**（约 465 MiB），不会自动安装缺少的三个外部程序。若已有其他 GGML 模型，选择 `--offline` 安装，配置 `VIDEO_TRANSCRIPT_MODEL` 或使用 `--model`。
+
+| 安装方式 | 行为 |
+|---|---|
+| `--setup` | 检查工具、下载校验默认模型、安装 Skill |
+| `--offline`（默认） | 安装 Skill，并运行内置离线字幕示例；不联网下载依赖 |
+| `--check` | 仅检查依赖，不安装 |
+| `--skills-dir <绝对路径>` | 指定 Dot 可发现的技能父目录 |
+
+默认安装位置为 `~/.agents/skills/video-transcript`；如果旧技能已装在 `~/.codex/skills/video-transcript`，安装器在原处更新，并备份旧技能。已有文稿不会被删除。
+
+## 在 Dot 对话里使用
+
+第一次发给 Dot：
+
+> 以后我单独发送视频链接时，直接调用 video-transcript Skill。优先新版缓存，只准备逐字稿，完成后告诉我可以提问；不要提前阅读全文，不要新建 Codex 任务。后续回答引用原文和时间码。
+
+随后只需发送链接，例如：
+
+```text
+https://www.bilibili.com/video/BV1CzC4zkEi9
+```
+
+等 Dot 确认就绪后，可以直接问：
+
+- 这个视频的核心观点是什么？
+- 03:25 提到了什么？解释一下。
+- 作者为什么这样说？给出原话和时间码。
+
+如果 Dot 没有自动找到 Skill，提供安装器显示的 `SKILL.md` 位置。先用 [离线示例](examples/demo.srt) 验证也可以。
+
+## 性能：真实视频测试
+
+相同的 B 站视频 [ChatGPT Dots 新手教学，15分钟学会！](https://www.bilibili.com/video/BV1CzC4zkEi9)，时长 944.75 秒（约 15 分 45 秒），两端均使用本地 GGML small 多语言模型，中文转写。
+
+| 项目 | Mac ARM64 | Dot Linux x86_64（CPU） |
+|---|---:|---:|
+| 下载、转录、保存总耗时 | 64.26 s | 359.14 s |
+| 字幕段数 | 424 | 458 |
+| 二次缓存读取 | 0.0006 s | 0.0011 s |
+| 完整音频、TXT、MD、SRT | ✅ | ✅ |
+
+数据来自 2026-12-28 对同一提交的独立实际测试，两边都从 0 秒处理至结尾。段数不同是识别结果和分段差异，并非精度排名。实际性能取决于机器、模型、视频和网络；Windows 暂不提供性能结论。
+
+## 文件、缓存和隐私
+
+默认输出到当前执行电脑用户目录的 `Movies/VideoTranscript/`，也可通过 `--output` 或 `VIDEO_TRANSCRIPT_LIBRARY` 自定义。
+
+- `transcript.txt`：用于按需检索和问答
+- `transcript.md`：整理后的时间码文稿，支持相应平台跳转链接
+- `transcript.srt`：带时间码的字幕
+- `audio.m4a`：可用时归档音轨
+- `.record.json`：**仅当前版本（schemaVersion: 1）缓存被复用**；旧版索引不再命中，旧文件原样保留
+
+语音转写只使用当前执行电脑上的模型；Dot 阅读原文时，所读文本可能由 ChatGPT 模型处理。只处理有权使用的媒体，不读取浏览器 Cookie、不规避平台限制。在线获取失败可改用获准使用的本地文件。自动转写可能有误，不包含只在画面中出现的信息。
+
+本项目使用 [MIT 许可证](LICENSE)。外部工具、模型和媒体分别适用各自许可证。
