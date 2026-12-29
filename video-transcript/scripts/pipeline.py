@@ -78,9 +78,11 @@ class Pipeline:
                 except subprocess.TimeoutExpired: proc.kill(); proc.wait()
                 raise
         if proc.returncode:
-            lines=err.read_text(encoding="utf-8",errors="replace").splitlines()
-            reason=next((line for line in reversed(lines) if "ERROR" in line),lines[-1] if lines else "")
-            raise Failure(f"{name} 失败（{proc.returncode}）。"+re.sub(r"https?://\S+","[链接]",reason)[:500])
+            reason=re.sub(r"https?://\S+","[链接]",err.read_text(encoding="utf-8",errors="replace")).strip()
+            # yt-dlp may put ERROR: on a line by itself. Keep the diagnostic
+            # tail, including its following lines, while hiding signed URLs.
+            if len(reason)>4000: reason="…（前文省略）\n"+reason[-4000:]
+            raise Failure(f"{name} 失败（{proc.returncode}）。"+("\n"+reason if reason else ""))
         return out
 
     def archive(self,inp,out):
@@ -121,7 +123,7 @@ class Pipeline:
     def online(self,url,direct):
         host=urlsplit(url).hostname
         site="youtube" if host=="www.youtube.com" else "douyin" if host and host.endswith("douyin.com") else "bilibili"
-        standard=["--ignore-config","--no-plugin-dirs","--no-cookies","--no-cookies-from-browser","--no-cache-dir","--no-remote-components","--no-js-runtimes","--xff","never","--use-extractors",site,"--no-playlist","--playlist-items","1","--match-filters","!is_live","--extractor-args","youtube:skip=translated_subs","--quiet","--no-progress","--socket-timeout","15","--retries","1","--fragment-retries","1","--extractor-retries","1","--abort-on-unavailable-fragments","--fixup","never","--output","clip.%(ext)s"]
+        standard=["--ignore-config","--no-plugin-dirs","--no-cookies","--no-cookies-from-browser","--no-cache-dir","--no-remote-components","--no-js-runtimes","--xff","never","--use-extractors",site,"--no-playlist","--playlist-items","1","--match-filters","!is_live","--extractor-args","youtube:skip=translated_subs","--quiet","--no-progress","--socket-timeout","15","--retries","4","--fragment-retries","4","--retry-sleep","http:exp=1:8","--retry-sleep","fragment:exp=1:8","--extractor-retries","1","--abort-on-unavailable-fragments","--fixup","never","--output","clip.%(ext)s"]
         def fetch(args,timeout=75):
             try: return self.run("yt-dlp",standard+args+["--",url],timeout)
             except Failure as exc:

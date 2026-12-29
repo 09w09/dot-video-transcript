@@ -15,6 +15,34 @@ from pipeline import Pipeline, Document, select_track
 from subtitles import Cue, Failure
 
 class Routing(unittest.TestCase):
+    def test_multiline_error_retains_download_details_and_redacts_urls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Pipeline(tmp,"auto",Path(tmp)/"model",False,lambda _:None)
+            message="ERROR: \n[download] Got error: 1024 bytes read, 2584951 more expected. Giving up after 1 retries\nhttps://example.com/signed?token=private"
+            code="import sys; sys.stderr.write("+repr(message)+"); sys.exit(1)"
+            with patch("pipeline.tool",return_value=sys.executable):
+                with self.assertRaises(Failure) as caught:
+                    p.run("fixture",["-c",code])
+            error=str(caught.exception)
+            self.assertIn("ERROR:",error)
+            self.assertIn("1024 bytes read, 2584951 more expected",error)
+            self.assertIn("[链接]",error)
+            self.assertNotIn("token=private",error)
+    def test_bounded_download_retries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t=Path(tmp); model=t/"model.bin"; model.write_bytes(b"lmggfixture")
+            p=Pipeline(t,"auto",model,False,lambda _:None)
+            def run(name,args,timeout=None):
+                self.assertEqual(args[args.index("--retries")+1],"4")
+                self.assertEqual(args[args.index("--fragment-retries")+1],"4")
+                self.assertIn("http:exp=1:8",args)
+                self.assertIn("fragment:exp=1:8",args)
+                self.assertIn("--abort-on-unavailable-fragments",args)
+                self.assertEqual(timeout,600)
+                raise Failure("fixture: exhausted retries")
+            with patch.object(p,"run",side_effect=run),patch("pipeline.tool",return_value="fixture"):
+                with self.assertRaisesRegex(Failure,"exhausted retries"):
+                    p.online("https://www.bilibili.com/video/BV1aBC23De45",True)
     def test_track(self):
         meta={"subtitles":{"danmaku":[{"ext":"xml"}],"zh":[{"ext":"srt"}]},"automatic_captions":{"en-orig":[{"ext":"vtt"}],"zh":[{"ext":"vtt"}]}}
         self.assertEqual(select_track(meta,"auto"),("en-orig",True))
