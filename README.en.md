@@ -57,7 +57,7 @@ python3 video-transcript/scripts/read_video.py --update-published --all
 
 Transcripts live at `Platform/Author/YYYY-MM-DD Title.md` with matching tracks under `Audio/`. Set the archive root with `--project`, `VIDEO_TRANSCRIPT_PROJECT` or the installer's `--project`. Checkpoints and failures go under `.video-transcript/` in the archive. Batch input is UTF-8 with one link per line. A nonzero exit code indicates failures. If a transcript lacks audio, pair an authorized media file with the original URL using `--file MEDIA --link URL` before resuming.
 
-The `published_at` field stores an ISO 8601 timestamp with UTC+08:00 offset when available, or just the published date. Segments retain the observed endpoints, for example `[00:00:01.230 --> 00:00:03.450]`. Plain text without timing uses paragraph numbers.
+The `published_at` field stores an ISO 8601 timestamp with UTC+08:00 offset when available, or just the published date. Segments display compact start times (e.g. `[00:01]`) with seek links for Bilibili and YouTube. Markdown reference definitions at the end retain the exact observed millisecond endpoints in link titles. Douyin links open the original video, and local entries have no online seek target. Plain text without timing uses paragraph numbers.
 
 Process only authorized content. The program does not read browser cookies or bypass platform restrictions. Files stay on the execution host. ChatGPT may process text read by Dot. Check important statements against the original audio.
 

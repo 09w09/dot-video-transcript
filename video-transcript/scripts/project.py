@@ -16,6 +16,41 @@ from runtime import default_project
 from sources import source, video_id
 
 SITES = ("Bilibili", "YouTube", "Douyin", "Local")
+TIMECODES = "<!-- transcript-timecodes -->"
+FULL_TIME = r"\d{2,}:[0-5]\d:[0-5]\d\.\d{3}"
+FULL_LABEL = re.compile(rf"(?m)^\[({FULL_TIME})(?: --> ({FULL_TIME}))?\](?=[ \t])")
+
+
+def compact_body(body, key):
+    """Render short reference links without losing any original text or endpoints."""
+    if TIMECODES in body.splitlines():
+        return body
+    refs = []
+
+    def replace(match):
+        start, end = match.groups()
+        hours, minutes, seconds = start.split(":")
+        label = start.split(".")[0] if int(hours) else f"{minutes}:{seconds[:2]}"
+        whole, fraction = seconds.split(".")
+        total_seconds = int(hours) * 3600 + int(minutes) * 60 + int(whole)
+        if key.startswith("https://www.bilibili.com/video/"):
+            dest = key + ("&" if "?" in key else "?") + f"t={total_seconds}.{fraction}"
+        elif key.startswith("https://www.youtube.com/watch?"):
+            dest = key + f"&t={total_seconds}s"
+        elif key.startswith("https://"):
+            dest = key  # A platform without a verified seek parameter.
+        else:
+            dest = "#"  # A local transcript has no online source URL.
+        ref = f"t{len(refs) + 1:03d}"
+        title = f"{start} → {end}" if end else start
+        refs.append(f'[{ref}]: {dest} "{title}"')
+        return f"[{label}][{ref}]"
+
+    visible = FULL_LABEL.sub(replace, body)
+    if not refs:
+        return body
+    return visible.rstrip("\n") + "\n\n" + TIMECODES + "\n" + "\n".join(refs) + "\n"
+
 
 
 def project_root(value):
@@ -176,7 +211,7 @@ class Entry:
     def result(self, reused):
         data = dict(md=str(self.md), source=identifier(self.fields["url"]), title=self.fields["title"],
                     method=self.fields.get("source"), reused=reused,
-                    segments=sum(line.startswith("[") for line in self.body.splitlines()))
+                    segments=sum(line.startswith("[") for line in self.body.split(TIMECODES, 1)[0].splitlines()))
         if usable(self.audio):
             data["audio"] = str(self.audio)
         for field in ("backend", "model", "device", "published_at"):
@@ -227,7 +262,8 @@ class Entry:
             fields["warning"] = doc.warning
         if aliases:
             fields["aliases"] = sorted(set(fields.get("aliases", [])) | set(aliases))
-        body = "\n\n".join(f"[{c.label}] " + " ".join(c.text.splitlines()) for c in doc.cues)
+        body = compact_body("\n\n".join(f"[{c.label}] " + " ".join(c.text.splitlines()) for c in doc.cues),
+                            identifier(fields["url"])).rstrip("\n")
         with staged(self.md) as out:
             out.write_text(f"{front_matter(fields)}\n# {fields['title']}\n\n## 逐字稿\n\n{body}\n",
                            encoding="utf-8", newline="\n")

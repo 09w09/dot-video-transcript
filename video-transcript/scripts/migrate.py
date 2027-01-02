@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-time, offline conversion of the date/Whisper archive. No legacy reader."""
+"""One-time, offline conversion to the current archive format. No legacy reader."""
 import argparse
 from collections import Counter
 from io import StringIO
@@ -9,14 +9,20 @@ import re
 import sys
 
 from core import Failure, timestamp
-from project import Archive, SITES, front_matter, header, project_root, staged, writing
+from project import Archive, SITES, compact_body, front_matter, header, identifier, project_root, staged, writing
 
 
 def convert(text):
     stream = StringIO(text)
     fields = header(stream)
-    if not fields or "date" not in fields:
+    key = identifier(fields.get("url"))
+    if not key:
         return None
+    if "date" not in fields:
+        prefix = text[:stream.tell()]
+        body = stream.read()
+        updated = compact_body(body, key)
+        return prefix + updated if updated != body else None
     if "published_at" in fields:
         raise Failure("同时存在 date 和 published_at，无法确定应保留的值。")
     fields["published_at"] = fields.pop("date")
@@ -34,7 +40,7 @@ def convert(text):
         return f"[{timestamp(seconds * 1000)}]"
 
     body = re.sub(r"(?m)^\[((?:\d+:)?\d{2}:[0-5]\d)\](?=[ \t])", expand, stream.read())
-    return front_matter(fields) + body
+    return front_matter(fields) + compact_body(body, key)
 
 
 def migrate(root, dry_run):

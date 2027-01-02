@@ -60,13 +60,15 @@ class Portable(Fixture):
         self.assertEqual(path.relative_to(self.project).parts[0], "Bilibili")
         text = path.read_text(encoding="utf-8")
         self.assertIn(f'url: "{LINK}"', text)
-        self.assertIn("## 逐字稿\n\n[00:00:01.000 --> 00:00:03.000] 原句仅留在文件里。", text)
+        self.assertIn("## 逐字稿\n\n[00:01][t001] 原句仅留在文件里。", text)
         self.sub.unlink()
         hit = self.call("--link", LINK, "--offline", "--model", "1.7b", "--device", "gpu")
         result = json.loads(hit.stdout)
         self.assertTrue(result["reused"])
         self.assertEqual(result["md"], str(path))
         self.assertEqual(result["source"], LINK)
+        self.assertEqual(result["segments"], 1)
+        self.assertIn('[t001]: https://www.bilibili.com/video/BV1aBC23De45?p=2&t=1.000 "00:00:01.000 → 00:00:03.000"', text)
         for field in ("model", "backend", "device"):
             self.assertIsNone(result[field])
         self.call("--link", LINK.replace("p=2", "p=3"), "--offline", ok=False)
@@ -74,9 +76,9 @@ class Portable(Fixture):
 
     def test_formats_and_invalid(self):
         for name, content, phrase in [
-            ("v.vtt", "WEBVTT\n\n00:01.000 --> 00:02.500\n<c>小船靠岸。</c>", "[00:00:01.000 --> 00:00:02.500] 小船靠岸"),
-            ("j.json", '{"transcription":[{"offsets":{"from":500,"to":2450},"text":"太阳落山。"}]}', "[00:00:00.500 --> 00:00:02.450] 太阳落山"),
-            ("t.txt", "00:01.007 仅有起点", "[00:00:01.007] 仅有起点"),
+            ("v.vtt", "WEBVTT\n\n00:01.000 --> 00:02.500\n<c>小船靠岸。</c>", "[00:01][t001] 小船靠岸"),
+            ("j.json", '{"transcription":[{"offsets":{"from":500,"to":2450},"text":"太阳落山。"}]}', "[00:00][t001] 太阳落山"),
+            ("t.txt", "00:01.007 仅有起点", "[00:01][t001] 仅有起点"),
             ("n.txt", "回家了。", "[第 1 段] 回家了"),
         ]:
             path = self.root / name

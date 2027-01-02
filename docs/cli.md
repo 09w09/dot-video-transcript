@@ -104,10 +104,13 @@ proofread: false
 
 ## 逐字稿
 
-[00:00:00.120 --> 00:00:03.450] 测试片段。
+[00:00][t001] 测试片段。
+
+<!-- transcript-timecodes -->
+[t001]: https://www.bilibili.com/video/BV1qp4y137jL?t=0.120 "00:00:00.120 → 00:00:03.450"
 ```
 
-内部采用整数毫秒。保留 Whisper 偏移或 ForcedAligner 对齐单元的真实首尾端点。补零只统一格式。只有起点时写 `[00:00:01.000]`，无时间时写 `[第 1 段]`。从旧格式升级时，先运行一次 `python3 video-transcript/scripts/migrate.py --project ../Transcript`，可加 `--dry-run`。迁移不会联网、猜测原型号或根据相邻行推算结束时间。
+内部采用整数毫秒。保留 Whisper 偏移或 ForcedAligner 对齐单元的真实首尾端点。正文显示 MM:SS，超过一小时显示 HH:MM:SS。精确起止时间保存在文末引用定义的标题中；只有起点时不补结束时间，无时间时写 `[第 1 段]`。B 站链接使用秒数（含毫秒），YouTube 链接使用整数秒（精确时间仍保留）；抖音链接原视频，本地文稿没有在线视频跳转。从旧格式升级时，先运行一次 `python3 video-transcript/scripts/migrate.py --project ../Transcript`，可加 `--dry-run`。迁移不会联网、猜测原型号或根据相邻行推算结束时间。
 
 单条命令返回 JSON 对象，批量命令返回按处理顺序排列的数组。成功项含 md、source、title、method、segments、reused、backend、model、device、published_at。有音频时含 audio。注意 JSON 的 source 是视频标识，Markdown 的 source 对应 JSON 的 method。新识别可返回 duration_ms、decoded_ms、first_start_ms 和 last_end_ms。读取已有文稿返回原稿的来源和模型，字幕或旧档未知的信息为 null。
 

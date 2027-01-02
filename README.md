@@ -55,7 +55,7 @@ python3 video-transcript/scripts/read_video.py --retranscribe --all --model smal
 python3 video-transcript/scripts/read_video.py --update-published --all
 ```
 
-文稿保存在 `平台/作者/YYYY-MM-DD 标题.md`，音频镜像到 `Audio/`。有完整时间时 `published_at` 含时区，仅有日期就保留日期。逐段保留真实起止时间，如 `[00:00:01.230 --> 00:00:03.450]`。归档位置可用 `--project`、`VIDEO_TRANSCRIPT_PROJECT` 或安装参数指定。
+文稿保存在 `平台/作者/YYYY-MM-DD 标题.md`，音频镜像到 `Audio/`。有完整时间时 `published_at` 含时区，仅有日期就保留日期。正文显示简短的开始时间（如 `[00:01]`），B 站、YouTube 可点击跳转；文末 Markdown 引用定义保留真实毫秒级起止时间，悬停可查看。抖音仅链接原视频，本地文稿无在线视频跳转。归档位置可用 `--project`、`VIDEO_TRANSCRIPT_PROJECT` 或安装参数指定。
 
 仅处理获准使用的内容。程序不读取浏览器 Cookie，不绕过平台限制。文件保存在执行电脑上，交给 Dot 阅读的文本可能由 ChatGPT 处理。转录可能有误，请按时间码回听核实。
 

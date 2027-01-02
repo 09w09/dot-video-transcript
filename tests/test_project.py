@@ -72,7 +72,7 @@ class Project(unittest.TestCase):
             data = self.cli("--link", URL + "?p=2", "--link", youtube, "--link", URL + "?p=1&t=123")
         self.assertEqual(online.call_count, 3)
         self.assertEqual(len(data), 3)
-        self.assertIn("[00:00:00.007 --> 00:00:01.231] hello", self.md.read_text(encoding="utf-8"))
+        self.assertIn("[00:00][t001] hello", self.md.read_text(encoding="utf-8"))
         self.assertEqual(self.audio.read_bytes(), b"audio")
         self.assertEqual(ignore.read_text(encoding="utf-8"), "*.private\n/Audio/\n")
         self.assertNotEqual(data[0]["md"], data[1]["md"])
@@ -164,7 +164,7 @@ class Project(unittest.TestCase):
         self.assertEqual(data["md"], str(self.md))
         self.assertEqual(self.audio.read_bytes(), b"original")
         self.assertIn('tags: ["自定义"]', self.md.read_text(encoding="utf-8"))
-        self.assertIn("[00:00:00.007 --> 00:00:01.231] hello", self.md.read_text(encoding="utf-8"))
+        self.assertIn("[00:00][t001] hello", self.md.read_text(encoding="utf-8"))
 
     def test_force_updates_in_place_only_after_success(self):
         self.existing()
@@ -177,7 +177,7 @@ class Project(unittest.TestCase):
         self.assertFalse(result["reused"])
         self.assertEqual(list(self.root.rglob("*.md")), [self.md])
         md = self.md.read_text(encoding="utf-8")
-        self.assertIn("[00:00:00.007 --> 00:00:01.231] new", md)
+        self.assertIn("[00:00][t001] new", md)
         self.assertIn("proofread: false", md)
         self.assertIn('model: "large-v3"', md)
         self.assertEqual(result["device"], "cpu")
