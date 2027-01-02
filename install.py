@@ -56,6 +56,7 @@ def main():
     mode.add_argument("--setup",action="store_true",help="检查已安装依赖并下载校验模型")
     mode.add_argument("--check",action="store_true",help="仅检查依赖")
     parser.add_argument("--skills-dir",type=Path,help="Dot 可发现的 skills 父目录")
+    parser.add_argument("--project", type=Path, help="为安装的 Skill 指定默认归档根目录")
     a=parser.parse_args()
     if a.check:
         return subprocess.call([sys.executable,str(SRC/"scripts/read_video.py"),"--check"])
@@ -68,10 +69,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".video-transcript-",dir=base) as tmp:
         stage=Path(tmp)/"video-transcript"; stage.mkdir()
         shutil.copy2(SRC/"SKILL.md",stage/"SKILL.md")
+        config = target / "project-root"
+        if a.project:
+            (stage / "project-root").write_text(os.path.abspath(a.project.expanduser()), encoding="utf-8")
+        elif config.is_file() and not config.is_symlink():
+            shutil.copy2(config, stage / "project-root")
         (stage/"scripts").mkdir()
         for file in (SRC/"scripts").glob("*.py"): shutil.copy2(file,stage/"scripts"/file.name)
         sample=ROOT/"examples/demo.srt"
-        subprocess.check_call([sys.executable,str(stage/"scripts/read_video.py"),"--file",str(sample),"--agent","--offline","--output",str(Path(tmp)/"test")],stdout=subprocess.DEVNULL)
+        subprocess.check_call([sys.executable,str(stage/"scripts/read_video.py"),"--file",str(sample),"--agent","--offline","--project",str(Path(tmp)/"test")],stdout=subprocess.DEVNULL)
         backup=None
         if target.exists():
             backups=base.parent/"skill-backups"; backups.mkdir(exist_ok=True)

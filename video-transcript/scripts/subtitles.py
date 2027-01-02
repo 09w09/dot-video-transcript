@@ -30,12 +30,11 @@ class Cue:
         return timestamp(self.start) if self.timed else f"第 {self.id} 段"
 
 
-def timestamp(value, srt=False):
-    ms = round(value * 1000)
-    secs, frac = divmod(ms, 1000)
+def timestamp(value):
+    secs = round(value * 1000) // 1000
     h, rem = divmod(secs, 3600)
     m, s = divmod(rem, 60)
-    return (f"{h:02d}:" if h or srt else "") + f"{m:02d}:{s:02d}" + (f",{frac:03d}" if srt else "")
+    return (f"{h:02d}:" if h else "") + f"{m:02d}:{s:02d}"
 
 
 CLOCK = r"(?:[0-9]{1,3}:)?[0-9]{1,3}:[0-5][0-9](?:[.,][0-9]{1,3})?"
@@ -143,6 +142,25 @@ def read(file):
 BILI = re.compile(r"(?:BV[0-9a-zA-Z]{10}|av[0-9]{1,18})")
 YT = re.compile(r"[0-9a-zA-Z_-]{11}")
 BROOT = "https://www.bilibili.com/video/"
+BV_ALPHABET = "FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf"
+
+
+def video_id(key):
+    """Use the same identity for Bilibili's decimal and base-58 video IDs."""
+    if not key.startswith(BROOT + "av"):
+        return key
+    number, sep, part = key[len(BROOT + "av"):].partition("?")
+    aid = int(number)
+    if not 0 < aid < 1 << 51:
+        return key
+    value = (aid | (1 << 51)) ^ 23442827791579
+    digits = list("BV1000000000")
+    for i in range(11, 2, -1):
+        value, index = divmod(value, 58)
+        digits[i] = BV_ALPHABET[index]
+    digits[3], digits[9] = digits[9], digits[3]
+    digits[4], digits[7] = digits[7], digits[4]
+    return BROOT + "".join(digits) + sep + part
 
 
 def source(raw):
@@ -159,7 +177,7 @@ def source(raw):
     if host in ("bilibili.com","www.bilibili.com","m.bilibili.com"):
         if len(parts)!=2 or parts[0]!="video" or not BILI.fullmatch(parts[1]): return None
         page=q.get("p",["1"])[0]
-        if not re.fullmatch(r"[0-9]+",page) or int(page)<1: return None
+        if not re.fullmatch(r"[0-9]{1,18}",page) or int(page)<1: return None
         return BROOT+parts[1]+(f"?p={int(page)}" if int(page)>1 else "")
     if host in ("www.douyin.com","douyin.com","www.iesdouyin.com","iesdouyin.com"):
         if ((len(parts)==2 and parts[0]=="video") or (len(parts)==3 and parts[:2]==["share","video"])) and re.fullmatch(r"[0-9]{5,25}",parts[-1]):
@@ -192,11 +210,6 @@ def resolve_short(url):
         raise Failure("抖音短链接未解析为允许的单条视频。") from exc
     except URLError as exc:
         raise Failure("抖音短链接解析失败："+str(exc.reason)) from exc
-
-
-def jump(url, value):
-    if "douyin.com/" in url: return None
-    return url+("&" if "?" in url else "?")+f"t={int(max(0,value))}"
 
 
 def matching(url, folder):

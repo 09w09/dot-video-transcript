@@ -1,4 +1,4 @@
-"""Exercise CLI settings, Whisper diagnostics and cache hits without real tools."""
+"""Exercise CLI settings, Whisper diagnostics and archive reuse without real tools."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
@@ -95,7 +95,7 @@ class PerformanceOptions(unittest.TestCase):
                     self.assertEqual(caught.exception.code, 2)
                     self.assertIn(option, errors.getvalue())
 
-    def test_cli_overrides_environment_and_cache_keeps_original_record(self):
+    def test_cli_overrides_environment_and_archive_reports_original_backend(self):
         settings = {"VIDEO_TRANSCRIPT_DEVICE": "gpu", "VIDEO_TRANSCRIPT_THREADS": "1",
                     "VIDEO_TRANSCRIPT_WHISPER_CLI": sys.executable}
         for options, backend, threads in (([], "Vulkan0", 1),
@@ -105,8 +105,10 @@ class PerformanceOptions(unittest.TestCase):
                 model, source = root / "model.bin", root / "sample.wav"
                 model.write_bytes(b"lmggfixture")
                 source.write_bytes(b"fixture")
+                archive = root / "Transcript"
                 argv = ["read_video.py", "--file", str(source), "--model", str(model),
-                        "--output", str(root / "library"), "--agent"]
+                        "--project", str(archive)]
+                os.environ.update(HOME=tmp, USERPROFILE=tmp, VIDEO_TRANSCRIPT_LIBRARY=str(root / "unused"))
                 calls = []
 
                 def run(pipeline, name, args, timeout=None):
@@ -122,19 +124,30 @@ class PerformanceOptions(unittest.TestCase):
                         out.with_suffix(".err").write_text("whisper_backend_init_gpu: " + log + "\n")
                     return out
 
-                with patch.object(Pipeline, "run", run), redirect_stdout(StringIO()) as stdout:
-                    with patch.object(sys, "argv", argv + options):
-                        read_video.main()
-                    with patch.object(sys, "argv", argv + ["--offline"]):
-                        read_video.main()
-                path, cached = stdout.getvalue().splitlines()
-                self.assertEqual(path, cached)
-                self.assertTrue(Path(path).is_absolute() and Path(path).is_file())
+                with patch.object(Pipeline, "run", run), patch.object(sys, "argv", argv + options), \
+                     redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()):
+                    read_video.main()
+                result = json.loads(stdout.getvalue())
+                self.assertFalse(result["reused"])
+                md = Path(result["md"])
+                self.assertTrue(md.is_absolute() and md.is_file())
+                audio = archive / "Audio" / md.relative_to(archive).with_suffix(".m4a")
+                self.assertEqual(Path(result["audio"]), audio)
+                self.assertEqual(audio.read_bytes(), b"audio")
                 self.assertEqual(len(calls), 1)
                 args = calls[0]
                 self.assertEqual("-ng" in args, backend == "CPU")
                 self.assertEqual(int(args[args.index("-t") + 1]), threads)
-                record = json.loads((Path(path).parent / ".record.json").read_text(encoding="utf-8"))
-                self.assertEqual(record["whisperBackend"], backend)
-                self.assertIs(type(record["whisperThreads"]), int)
-                self.assertEqual(record["whisperThreads"], threads)
+                with patch.object(Pipeline, "run", side_effect=AssertionError("Unexpected tool invocation")), \
+                     patch.object(sys, "argv", argv + ["--offline"]), redirect_stdout(StringIO()) as stdout:
+                    read_video.main()
+                hit = json.loads(stdout.getvalue())
+                self.assertTrue(hit["reused"])
+                self.assertEqual(hit["md"], result["md"])
+                self.assertEqual(hit["audio"], result["audio"])
+                for data in (result, hit):
+                    self.assertEqual(data["whisperBackend"], backend)
+                    self.assertIs(type(data["whisperThreads"]), int)
+                    self.assertEqual(data["whisperThreads"], threads)
+                self.assertFalse((root / "Movies" / "VideoTranscript").exists())
+                self.assertFalse((root / "unused").exists())

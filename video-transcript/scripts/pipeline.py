@@ -136,9 +136,19 @@ class Pipeline:
             raise Failure(f"{name} 失败（{proc.returncode}）。"+("\n"+reason if reason else ""))
         return out
 
-    def archive(self,inp,out):
+    def audio_key(self,path):
+        """Read the identifier embedded in an archived M4A, if available."""
+        try:
+            probe=self.run("ffprobe",["-v","error","-protocol_whitelist","file","-i",path,
+                                      "-show_entries","format_tags=comment","-of","default=nw=1:nk=1"],timeout=10)
+            return probe.read_text(encoding="utf-8").strip() or None
+        except (Failure,OSError,UnicodeError,subprocess.TimeoutExpired):
+            return None
+
+    def archive(self,inp,out,key=None):
         source=["-v","error","-protocol_whitelist","file","-i",inp]
         args=["-nostdin",*source,"-map","0:a:0","-vn"]
+        if key: args.extend(["-metadata","comment="+key])
         ext=inp.suffix.lower()
         if ext==".m4a":
             self.run("ffmpeg",[*args,"-c:a","copy",out])
@@ -203,30 +213,36 @@ class Pipeline:
                         read(output),duration if duration is not None else decoded,decoded,inp,
                         whisper_backend=backend,whisper_threads=count)
 
-    def online(self,url,direct):
+    def _fetch(self,url,args,*,audio=False):
         host=urlsplit(url).hostname
         site="youtube" if host=="www.youtube.com" else "douyin" if host and host.endswith("douyin.com") else "bilibili"
         standard=["--ignore-config","--no-plugin-dirs","--no-cookies","--no-cookies-from-browser","--no-cache-dir","--no-remote-components","--no-js-runtimes","--xff","never","--use-extractors",site,"--no-playlist","--playlist-items","1","--match-filters","!is_live","--extractor-args","youtube:skip=translated_subs","--quiet","--no-progress","--socket-timeout","15","--retries","4","--fragment-retries","4","--retry-sleep","http:exp=1:8","--retry-sleep","fragment:exp=1:8","--extractor-retries","1","--abort-on-unavailable-fragments","--fixup","never","--output","clip.%(ext)s"]
-        def fetch(args,timeout=75):
-            try: return self.run("yt-dlp",standard+args+["--",url],timeout)
-            except Failure as exc:
-                if site=="douyin": raise Failure(str(exc)+" 抖音可能限制匿名访问；请提供获准处理的本地文件。") from exc
-                raise
+        if audio:
+            self.report("yt-dlp · 获取音轨")
+            format_="bestaudio[ext=m4a]/bestaudio"+("/best" if site=="douyin" else "")
+            standard.extend(["--format",format_,"--max-filesize","512M"])
+        try: return self.run("yt-dlp",standard+args+["--",url],600 if audio else 75)
+        except Failure as exc:
+            if site=="douyin": raise Failure(str(exc)+" 抖音可能限制匿名访问；请提供获准处理的本地文件。") from exc
+            raise
+
+    def _audio_file(self):
+        for ext in ("m4a","webm","opus","mp3","aac","ogg","flac","wav","mka","mp4"):
+            f=self.temp/("clip."+ext)
+            if f.is_file() and not f.is_symlink() and f.stat().st_size>0: return f
+        raise Failure("未取得可用音轨，可能超出 512 MB 上限。")
+
+    def download_audio(self,url):
+        self._fetch(url,[],audio=True)
+        return self._audio_file()
+
+    def online(self,url,direct):
         def metadata(path):
             try:
                 obj=json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(obj.get("title"),str): raise ValueError()
                 return obj
             except (ValueError,AttributeError) as exc: raise Failure("未取得单条视频信息。") from exc
-        format_="bestaudio[ext=m4a]/bestaudio"+("/best" if site=="douyin" else "")
-        audio_args=["--format",format_,"--max-filesize","512M"]
-        def audio():
-            for ext in ("m4a","webm","opus","mp3","aac","ogg","flac","wav","mka","mp4"):
-                f=self.temp/("clip."+ext)
-                if f.is_file() and f.stat().st_size>0: return f
-            raise Failure("未取得可用音轨，可能超出 512 MB 上限。")
-        def download():
-            self.report("yt-dlp · 获取音轨"); fetch(audio_args,600); return audio()
         def check_tools():
             name,_,_=whisper_config(self.device,self.threads)
             if not readable_model(self.model) or not tool("ffmpeg") or not tool(name):
@@ -236,24 +252,24 @@ class Pipeline:
             return doc
         if direct:
             check_tools()
-            meta=metadata(fetch(audio_args+["--no-simulate","--print","after_move:%(.{title,uploader,channel,timestamp,upload_date,language,duration})j"],600))
-            return annotated(self.transcribe(audio(),meta["title"],True,meta.get("duration")))
+            meta=metadata(self._fetch(url,["--no-simulate","--print","after_move:%(.{title,uploader,channel,timestamp,upload_date,language,duration})j"],audio=True))
+            return annotated(self.transcribe(self._audio_file(),meta["title"],True,meta.get("duration")))
         self.report("yt-dlp · 读取单条视频信息")
-        meta=metadata(fetch(["--simulate","--write-subs","--write-auto-subs","--print","%(.{title,uploader,channel,timestamp,upload_date,language,duration,subtitles,automatic_captions})j"]))
+        meta=metadata(self._fetch(url,["--simulate","--write-subs","--write-auto-subs","--print","%(.{title,uploader,channel,timestamp,upload_date,language,duration,subtitles,automatic_captions})j"]))
         track=select_track(meta,self.lang)
         if track and not self.force:
             code,auto=track
             try:
-                fetch(["--skip-download","--write-auto-subs" if auto else "--write-subs","--sub-langs","^"+re.escape(code)+"$","--sub-format","srt/vtt/json"])
+                self._fetch(url,["--skip-download","--write-auto-subs" if auto else "--write-subs","--sub-langs","^"+re.escape(code)+"$","--sub-format","srt/vtt/json"])
                 sub=next((self.temp/("clip."+code+"."+ext) for ext in ("srt","vtt","json") if (self.temp/("clip."+code+"."+ext)).is_file()),None)
                 if not sub: raise Failure("未收到字幕文件。")
                 doc=Document(meta["title"],"平台字幕 · "+code,read(sub),meta.get("duration"))
-                try: doc.audio=download()
+                try: doc.audio=self.download_audio(url)
                 except (Failure,subprocess.TimeoutExpired) as exc: doc.warning="已取得字幕，但无法保存音轨。"+str(exc)
                 return annotated(doc)
             except (Failure,subprocess.TimeoutExpired) as exc: self.report("字幕不可用，改试音轨。"+str(exc))
         check_tools()
-        return annotated(self.transcribe(download(),meta["title"],True,meta.get("duration")))
+        return annotated(self.transcribe(self.download_audio(url),meta["title"],True,meta.get("duration")))
 
 
 def select_track(meta,lang):

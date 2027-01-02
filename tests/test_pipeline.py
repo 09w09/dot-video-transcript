@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,7 +10,7 @@ from unittest.mock import patch
 
 SCRIPTS=Path(__file__).resolve().parents[1]/"video-transcript/scripts"
 sys.path.insert(0,str(SCRIPTS))
-from pipeline import Pipeline, Document, select_track
+from pipeline import Pipeline, Document, select_track, tool
 from subtitles import Cue, Failure
 
 class Routing(unittest.TestCase):
@@ -47,6 +46,26 @@ class Routing(unittest.TestCase):
         meta={"subtitles":{"danmaku":[{"ext":"xml"}],"zh":[{"ext":"srt"}]},"automatic_captions":{"en-orig":[{"ext":"vtt"}],"zh":[{"ext":"vtt"}]}}
         self.assertEqual(select_track(meta,"auto"),("en-orig",True))
         self.assertEqual(select_track(meta,"zh"),("zh",False))
+    def test_audio_only_download_skips_inference_and_subtitles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            pipeline=Pipeline(root,"auto",root/"missing-model",False,lambda _:None)
+            url="https://www.bilibili.com/video/BV1aBC23De45?p=2"
+            audio=root/"clip.m4a"
+            def run(name,args,timeout=None):
+                self.assertEqual(name,"yt-dlp")
+                self.assertEqual(timeout,600)
+                self.assertEqual(args[-2:],["--",url])
+                self.assertEqual(args[args.index("--max-filesize")+1],"512M")
+                for flag in ("--ignore-config","--no-cookies","--no-cookies-from-browser",
+                             "--no-cache-dir","--no-playlist","--abort-on-unavailable-fragments"):
+                    self.assertIn(flag,args)
+                for flag in ("--simulate","--write-subs","--write-auto-subs","--print"):
+                    self.assertNotIn(flag,args)
+                audio.write_bytes(b"fixture")
+            with patch.object(pipeline,"run",side_effect=run) as fetch:
+                self.assertEqual(pipeline.download_audio(url),audio)
+                fetch.assert_called_once()
     def test_online_routes(self):
         with tempfile.TemporaryDirectory() as tmp:
             t=Path(tmp); model=t/"model.bin"; model.write_bytes(b"lmggfixture")
@@ -86,13 +105,25 @@ class Routing(unittest.TestCase):
     def test_real_audio(self):
         source=Path(os.environ["VIDEO_TRANSCRIPT_TEST_AUDIO"]).resolve()
         with tempfile.TemporaryDirectory() as tmp:
-            cmd=[sys.executable,str(SCRIPTS/"read_video.py"),"--file",str(source),"--lang","en","--output",tmp]
-            p=subprocess.run(cmd,capture_output=True,encoding="utf-8",timeout=90)
+            cmd=[sys.executable,str(SCRIPTS/"read_video.py"),"--lang","en","--project",tmp,
+                 "--link","https://www.bilibili.com/video/BV1aBC23De45?p=2","--offline"]
+            p=subprocess.run(cmd+["--file",str(source)],capture_output=True,encoding="utf-8",timeout=90)
             self.assertEqual(p.returncode,0,p.stderr)
             data=json.loads(p.stdout)
-            for k in ("txt","md","srt","audio"): self.assertGreater(Path(data[k]).stat().st_size,0)
-            self.assertIn("country",Path(data["txt"]).read_text(encoding="utf-8").lower())
+            md=Path(data["md"])
+            audio=Path(data["audio"])
+            self.assertGreater(audio.stat().st_size,0)
+            self.assertIn("country",md.read_text(encoding="utf-8").lower())
             self.assertGreater(data["segments"],0)
             self.assertAlmostEqual(data["mediaSeconds"],11,delta=1)
-            hit=json.loads(subprocess.check_output(cmd+["--offline"],encoding="utf-8"))
-            self.assertTrue(hit["cached"])
+            hit=json.loads(subprocess.check_output(cmd,encoding="utf-8"))
+            self.assertTrue(hit["reused"])
+            self.assertEqual(hit["md"],str(md))
+            if tool("ffprobe"):
+                original=audio.stat().st_mtime_ns
+                md.unlink()
+                repaired=json.loads(subprocess.check_output(cmd,encoding="utf-8",timeout=90))
+                self.assertEqual(repaired["md"],str(md))
+                self.assertIn("country",md.read_text(encoding="utf-8").lower())
+                self.assertEqual(repaired["audio"],str(audio))
+                self.assertEqual(audio.stat().st_mtime_ns,original)

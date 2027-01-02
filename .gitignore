@@ -24,10 +24,7 @@ cookies*.txt
 *.vtt
 *.txt
 *.json
-transcript.md
-.record.json
-.lock
-VideoTranscript/
+/Transcript/
 
 # Synthetic fixture for the offline quick start
 !examples/demo.srt
