@@ -32,20 +32,19 @@ class Fixture(unittest.TestCase):
         self.sub.write_text("1\n00:00:01,000 --> 00:00:03,000\n原句仅留在文件里。\n", encoding="utf-8")
         self.env = {
             **os.environ, "PYTHONUTF8": "1", "HOME": tmp.name, "USERPROFILE": tmp.name,
-            "VIDEO_TRANSCRIPT_LIBRARY": str(self.root / "unused"),
+            "VIDEO_TRANSCRIPT_HOME": str(self.root / "runtime"),
             "VIDEO_TRANSCRIPT_PROJECT": str(self.root / "from-env"),
         }
 
     def tearDown(self):
-        self.assertFalse((self.root / "unused").exists())
-        self.assertFalse((self.root / "Movies" / "VideoTranscript").exists())
-        for pattern in ("*.txt", "*.srt", ".record.json", "transcript.md"):
+        self.assertFalse((self.root / "runtime").exists())
+        for pattern in ("*.txt", "*.srt"):
             self.assertEqual(list(self.project.rglob(pattern)), [])
 
-    def call(self, *args, ok=True, cli=CLI, use_env=False):
+    def call(self, *args, ok=True, use_env=False):
         options = [] if use_env else ["--project", str(self.project)]
         result = subprocess.run(
-            [sys.executable, str(cli), *options, *map(str, args)], cwd=self.root,
+            [sys.executable, str(CLI), *options, *map(str, args)], cwd=self.root,
             capture_output=True, encoding="utf-8", env=self.env, timeout=20,
         )
         self.assertEqual(result.returncode == 0, ok, result.stderr)
@@ -54,30 +53,30 @@ class Fixture(unittest.TestCase):
 
 class Portable(Fixture):
     def test_import_and_reuse_markdown(self):
-        p = self.call("--file", self.sub, "--link", LINK + "&t=99", "--agent")
-        path = Path(p.stdout.strip())
+        p = self.call("--file", self.sub, "--link", LINK + "&t=99")
+        path = Path(json.loads(p.stdout)["md"])
         self.assertTrue(path.is_absolute())
-        self.assertEqual(p.stderr, "")
         self.assertEqual(path.suffix, ".md")
         self.assertEqual(path.relative_to(self.project).parts[0], "Bilibili")
         text = path.read_text(encoding="utf-8")
         self.assertIn(f'url: "{LINK}"', text)
-        self.assertIn("## 逐字稿\n\n[00:01] 原句仅留在文件里。", text)
+        self.assertIn("## 逐字稿\n\n[00:00:01.000 --> 00:00:03.000] 原句仅留在文件里。", text)
         self.sub.unlink()
-        hit = self.call("--agent", "--link", LINK, "--offline", "--model", "missing")
-        self.assertEqual(hit.stdout.strip(), str(path))
-        result = json.loads(self.call("--link", LINK, "--offline").stdout)
+        hit = self.call("--link", LINK, "--offline", "--model", "1.7b", "--device", "gpu")
+        result = json.loads(hit.stdout)
         self.assertTrue(result["reused"])
         self.assertEqual(result["md"], str(path))
         self.assertEqual(result["source"], LINK)
-        self.assertTrue({"txt", "srt", "cached", "schemaVersion"}.isdisjoint(result))
+        for field in ("model", "backend", "device"):
+            self.assertIsNone(result[field])
         self.call("--link", LINK.replace("p=2", "p=3"), "--offline", ok=False)
         self.call("--file", self.sub, "--link", LINK, ok=False)
 
     def test_formats_and_invalid(self):
         for name, content, phrase in [
-            ("v.vtt", "WEBVTT\n\n00:01.000 --> 00:02.500\n<c>小船靠岸。</c>", "[00:01] 小船靠岸"),
-            ("j.json", '{"transcription":[{"offsets":{"from":500,"to":2450},"text":"太阳落山。"}]}', "太阳落山"),
+            ("v.vtt", "WEBVTT\n\n00:01.000 --> 00:02.500\n<c>小船靠岸。</c>", "[00:00:01.000 --> 00:00:02.500] 小船靠岸"),
+            ("j.json", '{"transcription":[{"offsets":{"from":500,"to":2450},"text":"太阳落山。"}]}', "[00:00:00.500 --> 00:00:02.450] 太阳落山"),
+            ("t.txt", "00:01.007 仅有起点", "[00:00:01.007] 仅有起点"),
             ("n.txt", "回家了。", "[第 1 段] 回家了"),
         ]:
             path = self.root / name
@@ -99,60 +98,17 @@ class Portable(Fixture):
         self.assertFalse(self.project.exists())
         self.call("--link", "https://www.bilibili.com.evil.example/video/BV1aBC23De45", "--offline", ok=False)
 
-    def test_only_supported_cli(self):
-        result = self.call("--help").stdout
-        for option in ("--dot", "--authorized-online", "--output"):
-            self.assertNotIn(option, result)
-        for option in ("--agent", "--project", "--batch"):
-            self.assertIn(option, result)
-
     def test_quality_warning(self):
         path = self.root / "重复.txt"
         path.write_text("Repeated sentence.\n" * 4, encoding="utf-8")
         for _ in range(2):
-            p = self.call("--file", path, "--agent")
-            self.assertIn("连续重复", p.stderr)
-            self.assertEqual(Path(p.stdout.strip()).read_text(encoding="utf-8").count("Repeated sentence."), 4)
-
-    def test_install(self):
-        target = self.root / "skills"
-        default = self.root / "installed-default"
-        p = subprocess.run(
-            [sys.executable, str(ROOT / "install.py"), "--offline", "--skills-dir", str(target),
-             "--project", str(default)],
-            capture_output=True, encoding="utf-8", env=self.env, cwd=self.root, timeout=30,
-        )
-        self.assertEqual(p.returncode, 0, p.stderr)
-        installed = target / "video-transcript"
-        self.assertTrue((installed / "SKILL.md").is_file())
-        self.assertFalse((self.root / "from-env").exists())
-        self.assertFalse(default.exists())
-        cli = installed / "scripts/read_video.py"
-        result = json.loads(self.call("--file", self.sub, cli=cli).stdout)
-        self.assertTrue(Path(result["md"]).is_relative_to(self.project))
-        env = json.loads(self.call("--file", self.sub, cli=cli, use_env=True).stdout)
-        self.assertTrue(Path(env["md"]).is_relative_to(self.root / "from-env"))
-        del self.env["VIDEO_TRANSCRIPT_PROJECT"]
-        installed_result = json.loads(self.call("--file", self.sub, cli=cli, use_env=True).stdout)
-        self.assertTrue(Path(installed_result["md"]).is_relative_to(default))
+            result = json.loads(self.call("--file", path).stdout)
+            self.assertIn("连续重复", result["warning"])
+            content = Path(result["md"]).read_text(encoding="utf-8")
+            self.assertEqual(content.count("Repeated sentence."), 4)
 
 
 class Archive(Fixture):
-    def test_legacy_library_is_never_imported(self):
-        old = self.root / "old"
-        self.env["VIDEO_TRANSCRIPT_LIBRARY"] = str(old)
-        folder = old / "legacy"
-        folder.mkdir(parents=True)
-        payload = {"schemaVersion": 1, "key": LINK, "source": LINK, "saved": 42}
-        (folder / ".record.json").write_text(json.dumps(payload), encoding="utf-8")
-        (folder / "transcript.txt").write_text("[00:00] legacy", encoding="utf-8")
-        before = {p: p.read_bytes() for p in old.rglob("*") if p.is_file()}
-        self.call("--link", LINK, "--offline", ok=False)
-        fresh = json.loads(self.call("--file", self.sub, "--link", LINK).stdout)
-        self.assertFalse(fresh["reused"])
-        self.assertIn("原句仅留在文件里", Path(fresh["md"]).read_text(encoding="utf-8"))
-        self.assertEqual({p: p.read_bytes() for p in old.rglob("*") if p.is_file()}, before)
-
     def test_project_precedence_and_isolation(self):
         direct = json.loads(self.call("--file", self.sub).stdout)
         self.assertTrue(Path(direct["md"]).is_relative_to(self.project))
@@ -182,7 +138,7 @@ class Archive(Fixture):
         self.assertNotRegex(component("a:b?c*<d>"), r'[<>:"/\\|?*]')
 
     def test_concurrent_imports(self):
-        cmd = [sys.executable, str(CLI), "--file", str(self.sub), "--project", str(self.project), "--agent"]
+        cmd = [sys.executable, str(CLI), "--file", str(self.sub), "--project", str(self.project)]
         children = [
             subprocess.Popen(cmd, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              encoding="utf-8", env=self.env)
@@ -191,7 +147,7 @@ class Archive(Fixture):
         results = [p.communicate(timeout=20) for p in children]
         for p, (_, err) in zip(children, results):
             self.assertEqual(p.returncode, 0, err)
-        paths = {Path(out.strip()) for out, _ in results}
+        paths = {Path(json.loads(out)["md"]) for out, _ in results}
         self.assertEqual(len(paths), 1)
         self.assertEqual(paths, set(self.project.rglob("*.md")))
 
@@ -221,9 +177,10 @@ class Archive(Fixture):
         self.assertEqual([item["source"] for item in items], [LINK, YOUTUBE])
         self.assertEqual([item["reused"] for item in items], [True, False])
         self.assertEqual(items[0]["md"], first["md"])
-        self.assertEqual(self.call("--link", YOUTUBE, "--offline", "--agent").stdout.strip(), items[1]["md"])
-        paths = self.call("--link", YOUTUBE, "--link", LINK, "--link", LINK, "--offline", "--agent")
-        self.assertEqual(paths.stdout.splitlines(), [items[1]["md"], first["md"]])
+        single = json.loads(self.call("--link", YOUTUBE, "--offline").stdout)
+        self.assertEqual(single["md"], items[1]["md"])
+        paths = self.call("--link", YOUTUBE, "--link", LINK, "--link", LINK, "--offline")
+        self.assertEqual([r["md"] for r in json.loads(paths.stdout)], [items[1]["md"], first["md"]])
         self.assertEqual(len(list(self.project.rglob("*.md"))), 2)
 
     def test_batch_continues_after_offline_miss(self):

@@ -1,51 +1,62 @@
 # Video Transcript
 
-用本机 Whisper 或现成字幕为 ChatGPT Dot 准备逐字稿，按时间码回答后续问题。支持 B 站、YouTube、本地音视频和字幕，抖音支持仍在实验中。适用于 macOS、Linux（含 Dot 云电脑）和 Windows，Windows 运行效果待验证。
+把 B 站、YouTube、本地音视频或字幕整理成带时间码的 Markdown，用于 ChatGPT Dot 后续检索与问答。抖音支持仍在实验中。每个视频只维护一篇文稿和一份可用音频，切换模型不会改写已有文稿。
 
-[English](README.en.md) · [命令行](docs/cli.md) · [开发测试](CONTRIBUTING.md)
+[English](README.en.md) · [命令行与归档格式](docs/cli.md) · [开发测试](CONTRIBUTING.md)
 
-## 安装
+## 部署
 
-安装 Python 3.10+ 并下载或克隆本仓库。在线获取视频需要 [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation)，音频归档需要 [FFmpeg](https://ffmpeg.org/download.html)，本机听写还需要 [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) 和 GGML 模型。将可执行文件加入 PATH。macOS 可用 Homebrew 安装。
-
-```sh
-brew install python yt-dlp ffmpeg whisper-cpp
-```
-
-在项目目录运行以下命令。Windows 使用 `python` 替代 `python3`。
+在仓库根目录用 Python 3.10+ 运行以下任一命令。Windows 可把 `python3` 换成 `python`。
 
 ```sh
-python3 install.py --setup
+python3 install.py --backend whisper --model small --project ../Transcript
+python3 install.py --backend qwen3-asr --model 0.6b
+python3 install.py --check
 ```
 
-安装器检查依赖，下载并校验 Whisper small 多语言模型（约 465 MiB），将 Skill 安装到 `~/.agents/skills/video-transcript`。用 `--skills-dir` 指定其他技能父目录。只导入字幕可运行 `python3 install.py --offline`，无需额外工具或模型。
+| 后端 | 可选模型 | 时间来源 |
+|---|---|---|
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · `whisper` | `small`、`large-v3`、`large-v3-turbo` | whisper-cli 的原始毫秒偏移 |
+| [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) · `qwen3-asr` | `0.6b`、`1.7b` | 共享的 Qwen3-ForcedAligner-0.6B |
 
-程序自动选择线程数，优先尝试可用的 GPU。用 `python3 install.py --check` 查看计划配置，实际后端见转写结果的 `whisperBackend`。[设备与线程设置](docs/cli.md#转写性能)
+安装器检测平台、GPU 和显存，按需准备 yt-dlp、FFmpeg、ffprobe 和选定模型。Whisper 使用独立可执行文件，Qwen 在单独的 Python 3.12 环境中运行。首次部署需要网络和足够磁盘空间。若没有 uv，需 Python 的 venv 和 pip 以引导安装。没有 whisper-cli 时需要 Git、CMake 和 C++ 编译器，GPU 构建还需要对应工具链。
+
+安装器用真实语音验证文本和时间戳，通过后把 Skill 安装到 `~/.agents/skills/video-transcript`。用 `--skills-dir ~/.codex/skills` 可指定其他父目录。首个成功部署的模型成为默认值，之后部署新模型加 `--set-default` 才会切换。只读取已有文稿或导入字幕可以直接用源码脚本，无需部署模型。
+
+**旧归档只迁移一次。** 脚本离线更新 Markdown 元数据和时间码格式，保留正文与音频。旧数据缺少的结束时间或具体型号不会推测。可先加 `--dry-run` 预览。
+
+```sh
+python3 video-transcript/scripts/migrate.py --project ../Transcript
+```
 
 ## 使用
 
-可以这样告诉 Dot。
-
-> 使用 video-transcript Skill 处理我发送的视频链接。先查归档，准备好带时间码的逐字稿后告诉我可以提问。不要创建 Codex 任务。
-
-也可以在项目目录导入[示例字幕](examples/demo.srt)、处理单条链接或批量归档。
+可以直接给 Dot 发视频链接，或说“以后默认用 Qwen3-ASR 0.6B”“这次用 Large-v3-Turbo 和 GPU 处理这个新视频”“用 Small 重新转录作者某某的全部文稿并覆盖”。脚本一次处理整批，逐项记录结果。
 
 ```sh
-python3 video-transcript/scripts/read_video.py --file examples/demo.srt --offline
+python3 video-transcript/scripts/read_video.py --set-default --model 0.6b --device auto
 python3 video-transcript/scripts/read_video.py --link "https://www.bilibili.com/video/BV1qp4y137jL"
-python3 video-transcript/scripts/read_video.py --batch links.txt --project ../Transcript
+python3 video-transcript/scripts/read_video.py --file recording.mp4 --model small --device cpu
+python3 video-transcript/scripts/read_video.py --file examples/demo.srt
+python3 video-transcript/scripts/read_video.py --batch links.txt
 ```
 
-批量文件使用 UTF-8，每行一个链接。也可重复传入 `--link`。单条和批量按同一视频标识去重，B 站不同分 P 分开归档。单独导入的本地文件按内容去重。
+已有文稿直接读取，即使指定了其他模型也会返回原模型与设备。新链接默认用所选 ASR 听写。加 `--prefer-subtitles` 可优先采用平台或同名字幕。默认 `auto` 优先 GPU，显式 `gpu` 不接受静默回退。JSON 和 Markdown 中的 `backend`、`model`、`device` 表示实际来源，未知值为 `null`。
 
-## 归档
+## 维护归档
 
-逐字稿和音频只保存在同一个归档目录。可用 `--project` 或环境变量 `VIDEO_TRANSCRIPT_PROJECT` 指定。安装 Skill 时也可以用 `python3 install.py --offline --project ../Transcript` 指定默认目录。未指定时依次查找名为 `Transcript` 的当前目录、源码仓库旁已有的 `Transcript` 目录，最后使用 `~/Transcript`。
+**`--retranscribe` 会覆盖人工校对。** 只读取归档 M4A，不下载媒体、不使用字幕。逐篇成功后原子替换 Markdown，不留副本。失败保留原稿，记录原因后继续。原命令追加 `--resume` 只重试未完成项。单独补发布时间时只查询平台元数据。
 
-- 逐字稿保存在 `平台/作者/YYYY-MM-DD 标题.md`，音频保存在 `Audio/平台/作者/YYYY-MM-DD 标题.m4a`。归档根目录的 `.gitignore` 忽略 `/Audio/`。
-- 归档完整时直接读取，保留人工校对。只缺音频时，允许联网就只补音频。可识别的归档音频也能用来重建缺失的文稿。
-- `--offline` 禁止联网。显式使用 `--transcribe` 会重新听写并更新原文稿，可能覆盖人工校对。[归档与批处理详情](docs/cli.md#归档与补齐)
+```sh
+python3 video-transcript/scripts/read_video.py --retranscribe --link "https://www.bilibili.com/video/BV1qp4y137jL" --model small
+python3 video-transcript/scripts/read_video.py --retranscribe --author "作者名" --model 0.6b
+python3 video-transcript/scripts/read_video.py --retranscribe --all --model small
+python3 video-transcript/scripts/read_video.py --retranscribe --all --model small --resume
+python3 video-transcript/scripts/read_video.py --update-published --all
+```
 
-文件保存在执行任务的电脑上，不会自动跨设备同步。仅处理获准使用的内容。程序不读取浏览器 Cookie，也不绕过平台限制。Dot 阅读的文本可能由 ChatGPT 处理。语音转录可能有误。
+文稿保存在 `平台/作者/YYYY-MM-DD 标题.md`，音频镜像到 `Audio/`。有完整时间时 `published_at` 含时区，仅有日期就保留日期。逐段保留真实起止时间，如 `[00:00:01.230 --> 00:00:03.450]`。归档位置可用 `--project`、`VIDEO_TRANSCRIPT_PROJECT` 或安装参数指定。
+
+仅处理获准使用的内容。程序不读取浏览器 Cookie，不绕过平台限制。文件保存在执行电脑上，交给 Dot 阅读的文本可能由 ChatGPT 处理。转录可能有误，请按时间码回听核实。
 
 [MIT License](LICENSE)

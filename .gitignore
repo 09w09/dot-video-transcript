@@ -33,5 +33,5 @@ cookies*.txt
 __pycache__/
 *.pyc
 
-/whisper-test/
-/whisper-build/
+/speech-test-*/
+*.safetensors

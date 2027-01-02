@@ -1,54 +1,82 @@
-# 命令行
+# 命令行与归档
 
-在项目目录运行，Windows 使用 `python` 替代 `python3`。
+以下命令从源码根目录运行。可将 `video-transcript` 换成已安装 Skill 的绝对路径。Windows 使用 `python`。
+
+## 安装和模型选择
 
 ```sh
-python3 video-transcript/scripts/read_video.py --file examples/demo.srt --offline
-python3 video-transcript/scripts/read_video.py --link "https://www.bilibili.com/video/BV1qp4y137jL" --lang zh
-python3 video-transcript/scripts/read_video.py --project ../Transcript --batch links.txt
+python3 install.py --backend whisper --model large-v3-turbo --device auto --project ../Transcript
+python3 install.py --backend qwen3-asr --model 1.7b --device cpu --set-default
+python3 install.py --check --model 1.7b
+python3 video-transcript/scripts/read_video.py --set-default --model large-v3-turbo --device auto
 python3 video-transcript/scripts/read_video.py --check
 ```
 
-## 输入与批处理
-
-| 参数 | 用途 |
+| 参数 | 行为 |
 |---|---|
-| `--link URL` | 处理一条视频链接，可重复传入以批量处理 |
-| `--batch FILE` | 从 UTF-8 文本读取链接，每行一条，跳过空行和以 `#` 开头的行 |
-| `--file PATH` | 导入本地音视频、SRT、VTT、JSON 或 TXT，始终离线。可与一条 `--link` 配合，不能用于批量任务 |
-| `--folder PATH` | 按视频标识在指定目录搜索本地字幕，默认搜索当前目录 |
-| `--project PATH` | 设置唯一的归档根目录 |
-| `--offline` | 禁止联网，使用已有归档或本地文件 |
-| `--transcribe` | 强制重新听写，优先使用归档音频，成功后在原路径更新逐字稿 |
-| `--agent` | 标准输出只写成功项的 Markdown 绝对路径，每行一条，警告和错误写入标准错误 |
-| `--lang auto/zh/en/ja/ko` | 指定识别语言，默认自动检测 |
-| `--model PATH` | 指定 GGML 模型 |
-| `--device auto/cpu/gpu` | 选择 Whisper 计算设备，默认 `auto` |
-| `--threads N` | 指定 Whisper 线程数，范围 1–512 |
-| `--check` | 查看依赖、计划使用的程序、设备策略和线程数 |
+| `--backend whisper` | 使用 whisper.cpp，支持 `small`、`large-v3`、`large-v3-turbo` |
+| `--backend qwen3-asr` | 支持 `0.6b`、`1.7b`，自动部署共用的 ForcedAligner |
+| `--model NAME` | 选定模型，名称不区分大小写，可省略后端。与显式后端不匹配时报错 |
+| `--device auto/cpu/gpu` | 自动优先加速、强制 CPU、要求 GPU |
+| `--check` | 只检查当前选择的运行环境、权重、加速条件和工具，不下载、不执行推理。检查未通过返回 1 |
+| `--set-default` | 安装时在自检通过后保存默认值，使用 read_video.py 时只选择已通过依赖检查的模型 |
+| `--skills-dir PATH` | 仅 install.py 可用，指定放置 video-transcript 的父目录 |
+| `--model-file PATH` | 部署 Whisper 时用本地官方 GGML 文件代替下载，仍校验 SHA-256 |
+| `--sample PATH` | 部署时指定获准处理的 16 kHz 单声道语音 WAV 自检。默认下载并校验公开 JFK 样本，同时检查关键词 |
 
-单条和批量使用相同处理流程。链接按平台和视频标识去重，忽略播放时间和跟踪参数。B 站同一视频的 AV 号和 BV 号共用文稿，`p=1` 与省略分 P 等价，`p=2` 等分 P 各自归档。YouTube 短链接与对应的观看页共用文稿。首次解析抖音短链接需要联网，离线时可使用完整视频地址。
+首次未指定时选用 Whisper Small 和 auto。只指定后端时，若与默认后端相同就沿用默认模型，否则选择该后端表中的第一款。默认设备策略随默认模型保存，单次改用另一模型且未指定设备时采用 auto。安装另一款模型不会自动修改已有默认值。已安装的 Skill 可通过 `scripts/deploy.py` 直接部署额外模型，不需要源码仓库。
 
-单独使用 `--file` 时，文件按内容的 SHA-256 归入 `Local`，改名或移动后仍可复用。直接传入已有 Markdown 对应的归档音频时，会读取原文稿。同一文件配合 `--link` 导入时按该视频标识归档。这样可以先在本地导入字幕，再用原链接读取文稿。
+运行目录为 `~/.local/share/video-transcript`，可用 `VIDEO_TRANSCRIPT_HOME` 整体变更。源码和已安装 Skill 共用该目录中的 settings.json、models 及工具环境。部署与执行时请使用相同环境变量。部署过程只为选择的后端准备资源。
 
-默认输出 JSON。单条成功时返回一个对象，包含 `md`、`source`、`reused`、`title`、`method` 和 `segments`。其中 `source` 是规范链接或本地内容标识，`reused` 表示是否复用已有文稿。有音频时返回 `audio` 路径，有警告时返回 `warning`。
+- 若系统缺少媒体工具，安装器通过 uv 在独立环境中安装 yt-dlp、static-ffmpeg。没有 uv 时使用 Python venv 和 pip 引导安装。
+- Whisper 优先使用适合设备的 whisper-cli-gpu 或 whisper-cli-cpu，也支持统一的 whisper-cli。缺少程序时用 Git、CMake、C++ 编译器构建固定版本。Apple Silicon 使用 Metal，NVIDIA 优先 CUDA，其他支持的设备可以使用 Vulkan。相应构建需要 Apple 开发工具、CUDA Toolkit 或 Vulkan SDK。
+- Qwen 使用专属 Python 3.12 和 PyTorch 环境，按固定版本下载官方权重和对齐器。支持 CPU、CUDA 和 Apple Silicon 的 MPS。推理子进程强制本地加载权重，每项结束释放模型。CPU 部署后切换到 CUDA 可用 `install.py --model 0.6b --device gpu` 重新部署。
+- 自动选择按探测到的总显存估算，Apple Silicon 使用共享内存。Whisper 三档的估算门槛依次为 1024、4096、2560 MiB，Qwen 两档为 5120、8192 MiB。实际可用内存受占用情况影响。auto 下加速进程失败可复用同一 WAV 在 CPU 重试一次。显式 gpu 不接受 CPU 结果。检查输出的 selected_device 表示计划，JSON 转录结果中的 device 才是实际设备。
 
-批量按首次出现顺序去重，输出 JSON 数组。失败项含 `error`，其余项目继续处理。只要有失败项，命令最终以非零状态退出。可修复问题后重跑同一份列表。
+## 导入和查找
 
-## 归档与补齐
+```sh
+python3 video-transcript/scripts/read_video.py --file examples/demo.srt
+python3 video-transcript/scripts/read_video.py --link "$URL" --model large-v3 --lang zh
+python3 video-transcript/scripts/read_video.py --file "$MEDIA" --link "$URL"
+python3 video-transcript/scripts/read_video.py --batch links.txt --project ../Transcript --offline
+```
 
-按以下顺序选择第一个可用的归档位置。
+| 参数 | 行为 |
+|---|---|
+| `--link URL` | 单个视频，可重复指定 |
+| `--batch FILE` | UTF-8，每行一个链接，忽略空行和以 # 开头的行 |
+| `--file PATH` | 导入本地音视频或 SRT、VTT、JSON、TXT，始终离线。可关联一条原链接 |
+| `--folder PATH` | 按视频标识搜索本地字幕，离线或优先字幕时默认当前目录 |
+| `--prefer-subtitles` | 新任务优先使用平台或同名字幕，缺失时调用 ASR |
+| `--project PATH` | 本次归档根目录。安装命令中同名参数保存默认目录 |
+| `--lang auto/zh/en/ja/ko` | 字幕和语音识别语言，默认自动 |
+| `--offline` | 不访问平台，允许查档、处理本地文件或用归档音频重建 |
 
-1. 命令行的 `--project`。
-2. 环境变量 `VIDEO_TRANSCRIPT_PROJECT`。
-3. 安装时通过 `python3 install.py --offline --project ../Transcript` 指定的默认目录（仅对安装的 Skill 生效）。
-4. 名为 `Transcript` 的当前目录。
-5. 源码仓库旁已有的 `Transcript` 目录。
-6. 执行电脑上的 `~/Transcript`。
+按规范视频标识去重。B 站 AV/BV 共用文稿，分 P 保留，省略分 P 等同 p=1。YouTube 短链接和观看页共用文稿。抖音短链接首次解析需要联网。未关联视频的文件按内容 SHA-256 去重。直接传入镜像音频时沿用原视频标识。
 
-安装器把显式指定的目录保存为绝对路径。再次安装时省略 `--project` 会沿用这一设置。
+命中文稿直接返回，保留校对。仅有字幕的文稿不会因再次发送链接而自动下载音轨。可将获准处理的本地音视频与原链接配对补充音轨。仅有归档音频时，普通链接任务可通过 ffprobe 读取 M4A 的 comment 标识恢复文稿。新链接默认使用 ASR。默认模型和单次参数只影响需要听写的任务。
 
-所有文稿和音频都直接保存在这个目录中。Markdown 文件含元数据、标题和带时间码或段号的逐字稿。音频使用相同的相对路径和文件名，归档根目录的 `.gitignore` 忽略 `/Audio/`。
+## 批量重转录和补时间
+
+```sh
+python3 video-transcript/scripts/read_video.py --retranscribe --link "$URL" --model 1.7b
+python3 video-transcript/scripts/read_video.py --retranscribe --batch links.txt --model small
+python3 video-transcript/scripts/read_video.py --retranscribe --author "$AUTHOR" --model large-v3-turbo
+python3 video-transcript/scripts/read_video.py --retranscribe --all --model small
+python3 video-transcript/scripts/read_video.py --retranscribe --all --model small --resume
+python3 video-transcript/scripts/read_video.py --update-published --author "$AUTHOR"
+```
+
+两个维护命令必须指定范围。可选一组视频（重复 `--link` 或 `--batch`）、`--author` 精确匹配元数据中的作者名，或 `--all`。本地条目可使用 JSON 的 `source` 值作为 `--link` 标识。维护任务不会解析陌生短链。
+
+- **重新听写会覆盖人工校对。** 只从匹配的归档 M4A 解码并推理，跳过所有字幕和下载。成功后重置 proofread，在原路径原子替换 Markdown，不备份。缺音频、识别失败或写入失败保留原文。音频不改动。
+- `--update-published` 只查询缺少完整时间的在线条目。跳过本地和已有完整时间的条目。平台只能提供日期时维持日期精度。只修改元数据中的该字段，不改正文、不重命名文件。
+- 进度写入归档下的 `.video-transcript/*.json`，路径显示在标准错误。包含初始范围、目标、成功项和失败原因。相同命令加 `--resume` 会继续首次选中的目标，跳过已成功项，包括之后手工修订的文稿。中断时正在执行的一项可能重试。缺少匹配断点会报错，不会开始新一轮覆盖。改变模型、设备、语言或选择范围需新开重转录任务。普通导入直接重跑即可复用已有文稿。
+
+## 归档与结果格式
+
+归档位置依次采用 `--project`、`VIDEO_TRANSCRIPT_PROJECT`、部署时指定的路径、名为 Transcript 的当前目录、工具仓库旁已有的 Transcript，最后使用 `~/Transcript`。
 
 ```text
 Transcript/
@@ -56,37 +84,31 @@ Transcript/
   Audio/Bilibili/作者/2026-12-28 视频标题.m4a
 ```
 
-日期优先按北京时间计算，缺少时间戳时用平台上传日期。缺失的作者或日期用 `Unknown`。不同视频重名时在文件名后追加标识摘要。
+归档根目录的 .gitignore 忽略音频和维护进度。作者或日期未知用 Unknown，重名视频追加标识摘要。元数据遵循 [yt-dlp 的发布时间字段](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/common.py)，完整时间优先使用 release_timestamp，再使用 timestamp，转换到 UTC+08:00。仅有 release_date 或 upload_date 时保存 YYYY-MM-DD，完全缺失用 null。
 
-- 文稿与音频齐全时直接读取，无需联网或运行 Whisper。日常读取保留已有文稿和人工校对。
-- 仅缺音频时，允许联网的链接任务只补音频。下载失败会发出警告，仍可读取文稿。离线读取已有文稿无需音频。
-- 缺少文稿时，可用已有音频听写。新归档的 M4A 在 `comment` 标签中保存规范链接或本地内容标识。整篇 Markdown 丢失时，需要 ffprobe 读取该标识。没有标识的孤立音频无法自动匹配，可用 `--file` 配合对应 `--link` 离线导入。
-- **`--transcribe` 会覆盖原逐字稿中的人工修改。** 需要保留校对内容时，请先备份文稿。离线重听需要可用的归档音频或本地音视频。
+```md
+---
+title: "视频标题"
+author: "作者"
+platform: "Bilibili"
+url: "https://www.bilibili.com/video/BV1qp4y137jL"
+published_at: "2026-12-28T15:03:25+08:00"
+source: "ASR"
+backend: "whisper"
+model: "large-v3-turbo"
+device: "vulkan"
+proofread: false
+---
 
-## 转写性能
+# 视频标题
 
-默认 `auto` 允许 whisper.cpp 使用 GPU。Linux 上没有可访问的显卡设备时直接使用 CPU。自动模式下加速进程失败会用已提取的音频重试一次 CPU。仅支持 CPU 的 whisper.cpp 构建仍可使用。
+## 逐字稿
 
-- `--device cpu` 禁用 GPU。`--device gpu` 请求加速，进程失败时直接报错。whisper.cpp 自身仍可能选择 CPU。
-- 自动线程数取决于可用逻辑处理器数，GPU 路径最多 8 个，CPU 路径最多 16 个。线程更多时解码可能变慢。需要给其他程序留出资源时可用 `--threads 4`。
-- `--check` 不加载模型。查看转写 JSON 的 `whisperThreads` 和 `whisperBackend` 可了解实际配置。后端名称来自 Whisper 日志，无法确认时省略。首次 GPU 运行可能需要额外时间编译着色器。
-- 设备和线程选项不改变视频标识。比较速度时可指定单独的测试归档，用 `--transcribe` 重新听写同一音轨，并查看 `elapsedSeconds`。
+[00:00:00.120 --> 00:00:03.450] 测试片段。
+```
 
-安装支持 Vulkan、CUDA 或 Metal 的 `whisper-cli` 即可使用相应后端。若 PATH 中另有 `whisper-cli-gpu` 或 `whisper-cli-cpu`，程序会优先使用对应版本。设置 `VIDEO_TRANSCRIPT_WHISPER_CLI` 可固定使用同一个程序。安装器不会编译或下载这些程序。
+内部采用整数毫秒。保留 Whisper 偏移或 ForcedAligner 对齐单元的真实首尾端点。补零只统一格式。只有起点时写 `[00:00:01.000]`，无时间时写 `[第 1 段]`。从旧格式升级时，先运行一次 `python3 video-transcript/scripts/migrate.py --project ../Transcript`，可加 `--dry-run`。迁移不会联网、猜测原型号或根据相邻行推算结束时间。
 
-对于 MP4、MOV、MKV 等文件，如有 ffprobe 且首音轨为 AAC，归档时直接封装为 M4A。无法探测或封装时改用 AAC 转码。M4A 输入直接复制音轨。
+单条命令返回 JSON 对象，批量命令返回按处理顺序排列的数组。成功项含 md、source、title、method、segments、reused、backend、model、device、published_at。有音频时含 audio。注意 JSON 的 source 是视频标识，Markdown 的 source 对应 JSON 的 method。新识别可返回 duration_ms、decoded_ms、first_start_ms 和 last_end_ms。读取已有文稿返回原稿的来源和模型，字幕或旧档未知的信息为 null。
 
-## 环境变量
-
-命令行参数优先于环境变量。建议为文件和目录设置绝对路径，确保从不同目录调用时使用同一份归档。
-
-| 变量 | 用途 |
-|---|---|
-| `VIDEO_TRANSCRIPT_PROJECT` | 归档根目录 |
-| `VIDEO_TRANSCRIPT_YT_DLP` | yt-dlp 可执行文件 |
-| `VIDEO_TRANSCRIPT_FFMPEG` | FFmpeg 可执行文件 |
-| `VIDEO_TRANSCRIPT_FFPROBE` | 可选的 ffprobe 可执行文件 |
-| `VIDEO_TRANSCRIPT_WHISPER_CLI` | whisper-cli 可执行文件 |
-| `VIDEO_TRANSCRIPT_MODEL` | GGML 模型，默认 `~/.cache/whisper/ggml-small.bin` |
-| `VIDEO_TRANSCRIPT_DEVICE` | `auto`、`cpu` 或 `gpu` |
-| `VIDEO_TRANSCRIPT_THREADS` | Whisper 线程数 |
+失败项含 source 和 error，其他项继续。任一项失败返回 1，参数错误返回 2，用户中断返回 130。进度和诊断写入标准错误，参数或全局错误可能没有 JSON。

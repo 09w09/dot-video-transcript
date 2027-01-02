@@ -1,171 +1,193 @@
-"""Routing tests with controlled downloader responses and optional real speech."""
+"""Controlled downloads, local media routing, and source-level caption precision."""
+from email.message import Message
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
-SCRIPTS=Path(__file__).resolve().parents[1]/"video-transcript/scripts"
-sys.path.insert(0,str(SCRIPTS))
-from pipeline import Pipeline, Document, select_track, tool
-from subtitles import Cue, Failure
+SCRIPTS = Path(__file__).resolve().parents[1] / "video-transcript/scripts"
+sys.path.insert(0, str(SCRIPTS))
+from asr import Recognition
+from core import Cue, Failure
+from pipeline import Pipeline, select_track
+from runtime import Spec
+from sources import resolve_short
+from subtitles import read
+
+URL = "https://www.bilibili.com/video/BV1aBC23De45?p=2"
+
 
 class Routing(unittest.TestCase):
-    def test_whisper_generated_json_recovers_invalid_utf8_only_in_text(self):
-        from subtitles import read
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            model = root / "model.bin"
-            model.write_bytes(b"lmggfixture")
-            audio = root / "clip.m4a"
-            audio.write_bytes(b"fixture")
-            report = []
-            p = Pipeline(root, "zh", model, False, report.append, "cpu")
-            raw = b'{"transcription":[{"offsets":{"from":120,"to":800},"text":"A\xffB"},{"offsets":{"from":800,"to":1500},"text":"valid"}]}'
-            def run(name, args, timeout=None):
-                if name == "ffmpeg":
-                    stats = root / "ffmpeg.out"
-                    stats.write_text("out_time_us=2000000\n")
-                    return stats
-                (root / "speech.json").write_bytes(raw)
-            with patch.object(p, "run", side_effect=run), patch("pipeline.whisper_config", return_value=("whisper-fixture", 1, False)):
-                doc = p.transcribe(audio, "fixture")
-            self.assertEqual([(c.start, c.end, c.text) for c in doc.cues], [(0.12, 0.8, "A\ufffdB"), (0.8, 1.5, "valid")])
-            self.assertIn("UTF-8", doc.warning)
-            self.assertTrue(any("UTF-8" in msg for msg in report))
-            with self.assertRaises(Failure):
-                read(root / "speech.json")
-
-    def test_whisper_invalid_json_is_not_silently_recovered(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            model = root / "model.bin"
-            model.write_bytes(b"lmggfixture")
-            p = Pipeline(root, "zh", model, False, lambda _: None, "cpu")
-            for raw in (b'{"transcription":[{"text":"A\xffB"', b'{"transcripti\xffn":[{"offsets":{"from":120,"to":800},"text":"valid"}]}'):
-                def run(name, args, timeout=None):
-                    if name == "ffmpeg":
-                        stats = root / "ffmpeg.out"
-                        stats.write_text("out_time_us=2000000\n")
-                        return stats
-                    (root / "speech.json").write_bytes(raw)
-                with patch.object(p, "run", side_effect=run), patch("pipeline.whisper_config", return_value=("whisper-fixture", 1, False)):
-                    with self.assertRaises(Failure):
-                        p.transcribe(root / "clip.m4a", "fixture")
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.pipeline = Pipeline(self.root, Spec("qwen3-asr", "0.6b"), lang="zh")
+        self.audio = self.root / "clip.m4a"
+        self.out = self.root / "out"
 
     def test_multiline_error_retains_download_details_and_redacts_urls(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            p=Pipeline(tmp,"auto",Path(tmp)/"model",False,lambda _:None)
-            message="ERROR: \n[download] Got error: 1024 bytes read, 2584951 more expected. Giving up after 1 retries\nhttps://example.com/signed?token=private"
-            code="import sys; sys.stderr.write("+repr(message)+"); sys.exit(1)"
-            with patch("pipeline.tool",return_value=sys.executable):
-                with self.assertRaises(Failure) as caught:
-                    p.run("fixture",["-c",code])
-            error=str(caught.exception)
-            self.assertIn("ERROR:",error)
-            self.assertIn("1024 bytes read, 2584951 more expected",error)
-            self.assertIn("[链接]",error)
-            self.assertNotIn("token=private",error)
-    def test_bounded_download_retries(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            t=Path(tmp); model=t/"model.bin"; model.write_bytes(b"lmggfixture")
-            p=Pipeline(t,"auto",model,False,lambda _:None)
-            def run(name,args,timeout=None):
-                self.assertEqual(args[args.index("--retries")+1],"4")
-                self.assertEqual(args[args.index("--fragment-retries")+1],"4")
-                self.assertIn("http:exp=1:8",args)
-                self.assertIn("fragment:exp=1:8",args)
-                self.assertIn("--abort-on-unavailable-fragments",args)
-                self.assertEqual(timeout,600)
-                raise Failure("fixture: exhausted retries")
-            with patch.object(p,"run",side_effect=run),patch("pipeline.tool",return_value="fixture"):
-                with self.assertRaisesRegex(Failure,"exhausted retries"):
-                    p.online("https://www.bilibili.com/video/BV1aBC23De45",True)
-    def test_track(self):
-        meta={"subtitles":{"danmaku":[{"ext":"xml"}],"zh":[{"ext":"srt"}]},"automatic_captions":{"en-orig":[{"ext":"vtt"}],"zh":[{"ext":"vtt"}]}}
-        self.assertEqual(select_track(meta,"auto"),("en-orig",True))
-        self.assertEqual(select_track(meta,"zh"),("zh",False))
+        message = "ERROR: \n[download] Got error: 1024 bytes read, 2584951 more expected.\nhttps://example.com/?token=private"
+        code = "import sys; sys.stderr.write(" + repr(message) + "); sys.exit(1)"
+        with patch("pipeline.tool", return_value=sys.executable), self.assertRaises(Failure) as caught:
+            self.pipeline.run("fixture", ["-c", code])
+        error = str(caught.exception)
+        self.assertIn("ERROR:", error)
+        self.assertIn("1024 bytes read, 2584951 more expected", error)
+        self.assertIn("[链接]", error)
+        self.assertNotIn("token=private", error)
+
     def test_audio_only_download_skips_inference_and_subtitles(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
-            pipeline=Pipeline(root,"auto",root/"missing-model",False,lambda _:None)
-            url="https://www.bilibili.com/video/BV1aBC23De45?p=2"
-            audio=root/"clip.m4a"
-            def run(name,args,timeout=None):
-                self.assertEqual(name,"yt-dlp")
-                self.assertEqual(timeout,600)
-                self.assertEqual(args[-2:],["--",url])
-                self.assertEqual(args[args.index("--max-filesize")+1],"512M")
-                for flag in ("--ignore-config","--no-cookies","--no-cookies-from-browser",
-                             "--no-cache-dir","--no-playlist","--abort-on-unavailable-fragments"):
-                    self.assertIn(flag,args)
-                for flag in ("--simulate","--write-subs","--write-auto-subs","--print"):
-                    self.assertNotIn(flag,args)
-                audio.write_bytes(b"fixture")
-            with patch.object(pipeline,"run",side_effect=run) as fetch:
-                self.assertEqual(pipeline.download_audio(url),audio)
-                fetch.assert_called_once()
-    def test_online_routes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            t=Path(tmp); model=t/"model.bin"; model.write_bytes(b"lmggfixture")
-            p=Pipeline(t,"zh",model,False,lambda _:None)
-            calls=[]
-            def run(name,args,timeout=None):
-                self.assertEqual(name,"yt-dlp")
-                self.assertIn("--no-cookies",args); self.assertIn("--no-cookies-from-browser",args); self.assertIn("--ignore-config",args); self.assertNotIn("--proxy",args)
-                out=t/"meta.json"
-                if "--simulate" in args:
-                    calls.append("meta"); out.write_text(json.dumps({"title":"fixture","duration":30,"subtitles":{"danmaku":[{"ext":"xml"}]}}))
-                else:
-                    calls.append("direct" if "--no-simulate" in args else "audio"); (t/"clip.wav").write_bytes(b"fixture")
-                    out.write_text('{"title":"fixture","duration":30}')
-                return out
-            def transcribe(inp,title,online=False,duration=None):
-                self.assertEqual(inp,t/"clip.wav")
-                return Document(title,"Whisper",[Cue(1,0,1,"fixture")],duration,1,inp)
-            with patch.object(p,"run",side_effect=run),patch.object(p,"transcribe",side_effect=transcribe),patch("pipeline.tool",return_value="fixture"):
-                self.assertEqual(p.online("https://www.bilibili.com/video/BV1aBC23De45",False).duration,30)
-                self.assertEqual(calls,["meta","audio"])
-                calls.clear()
-                self.assertEqual(p.online("https://www.bilibili.com/video/BV1aBC23De45",True).decoded,1)
-                self.assertEqual(calls,["direct"])
+        self.audio.write_bytes(b"fixture")
+        with patch.object(self.pipeline, "run") as run:
+            self.assertEqual(self.pipeline.download_audio(URL), self.audio)
+        run.assert_called_once()
+        name, args = run.call_args.args
+        self.assertEqual(name, "yt-dlp")
+        self.assertEqual(run.call_args.kwargs["timeout"], 600)
+        self.assertEqual(args[-2:], ["--", URL])
+        for option, value in (("--retries", "4"), ("--fragment-retries", "4"), ("--max-filesize", "512M")):
+            self.assertEqual(args[args.index(option) + 1], value)
+        for flag in ("--ignore-config", "--no-cookies", "--no-cookies-from-browser", "--no-cache-dir",
+                     "--no-playlist", "--abort-on-unavailable-fragments", "http:exp=1:8", "fragment:exp=1:8"):
+            self.assertIn(flag, args)
+        for flag in ("--simulate", "--write-subs", "--write-auto-subs", "--print"):
+            self.assertNotIn(flag, args)
+
+    def test_publication_lookup_never_requests_subtitles_or_audio(self):
+        meta = {"timestamp": 1762000010, "upload_date": "20251101"}
+        self.out.write_text(json.dumps(meta))
+        with patch.object(self.pipeline, "run", return_value=self.out) as run:
+            self.assertEqual(self.pipeline.metadata(URL), meta)
+        run.assert_called_once()
+        name, args = run.call_args.args
+        self.assertEqual(name, "yt-dlp")
+        self.assertIn("--simulate", args)
+        for flag in ("--write-subs", "--write-auto-subs", "--format"):
+            self.assertNotIn(flag, args)
+        template = args[args.index("--print") + 1]
+        for field in ("timestamp", "release_timestamp", "upload_date", "release_date"):
+            self.assertIn(field, template)
+
+    def test_track(self):
+        meta = {"subtitles": {"danmaku": [{"ext": "xml"}], "zh": [{"ext": "srt"}]},
+                "automatic_captions": {"en-orig": [{"ext": "vtt"}], "zh": [{"ext": "vtt"}]}}
+        self.assertEqual(select_track(meta, "auto"), ("en-orig", True))
+        self.assertEqual(select_track(meta, "zh"), ("zh", False))
+        self.assertIsNone(select_track(meta, "ko"))
+
+    def test_platform_captions_bypass_asr_and_keep_publication(self):
+        meta = {"title": "video", "release_timestamp": 1762000010, "duration": 1.999,
+                "subtitles": {"zh": [{"ext": "srt"}]}}
+        self.out.write_text(json.dumps(meta))
+        (self.root / "clip.zh.srt").write_text("00:00:00,001 --> 00:00:01,023\n原文", encoding="utf-8")
+        self.audio.write_bytes(b"fixture")
+        with patch.object(self.pipeline, "run", return_value=self.out) as run, \
+             patch("pipeline.asr.transcribe", side_effect=AssertionError):
+            doc = self.pipeline.online(URL, prefer_subtitles=True)
+        self.assertEqual(run.call_count, 3)
+        self.assertIn("--simulate", run.call_args_list[0].args[1])
+        self.assertIn("--skip-download", run.call_args_list[1].args[1])
+        self.assertIn("--format", run.call_args_list[2].args[1])
+        self.assertEqual(doc.cues, [Cue(1, 1, 1023, "原文")])
+        self.assertEqual(doc.duration, 1999)
+        self.assertEqual(doc.metadata["release_timestamp"], 1762000010)
+        self.assertEqual(doc.audio, self.audio)
+        self.assertIsNone(doc.model)
+
+    def test_inference_uses_normalized_audio_and_returns_actual_device(self):
+        self.audio.write_bytes(b"fixture")
+        self.out.write_text("out_time_us=0\nout_time_us=3024500\n")
+        result = Recognition([Cue(1, 33, 1056, "a")], "qwen3-asr", "0.6b", "cpu", "fallback")
+        meta = {"title": "video", "duration": 3.1, "upload_date": "20251101"}
+        with patch.object(self.pipeline, "metadata", return_value=meta), \
+             patch.object(self.pipeline, "download_audio", return_value=self.audio), \
+             patch.object(self.pipeline, "run", return_value=self.out) as run, \
+             patch("pipeline.asr.transcribe", return_value=result) as infer:
+            doc = self.pipeline.online(URL)
+        run.assert_called_once()
+        name, args = run.call_args.args
+        self.assertEqual(name, "ffmpeg")
+        for option, value in (("-map", "0:a:0"), ("-ac", "1"), ("-ar", "16000"),
+                              ("-c:a", "pcm_s16le"), ("-protocol_whitelist", "file"), ("-i", self.audio)):
+            self.assertEqual(args[args.index(option) + 1], value)
+        self.assertEqual(args[-1].suffix, ".wav")
+        infer.assert_called_once_with(args[-1], self.pipeline.spec, "zh")
+        self.assertEqual((doc.backend, doc.model, doc.device), ("qwen3-asr", "0.6b", "cpu"))
+        self.assertEqual((doc.duration, doc.decoded), (3100, 3025))
+        self.assertEqual(doc.cues, result.cues)
+        self.assertEqual(doc.warning, "fallback")
+
+    def test_new_link_uses_asr_even_if_platform_subtitles_exist(self):
+        meta = {"title": "video", "subtitles": {"zh": [{"ext": "srt"}]}}
+        self.out.write_text(json.dumps(meta))
+        self.audio.write_bytes(b"audio")
+        with patch.object(self.pipeline, "run", return_value=self.out) as run, \
+             patch.object(self.pipeline, "transcribe") as transcribe:
+            self.pipeline.online(URL)
+        transcribe.assert_called_once_with(self.audio, "video")
+        self.assertEqual(run.call_count, 2)
+        self.assertNotIn("--write-subs", run.call_args_list[0].args[1])
+
+    def test_local_companion_needs_no_model(self):
+        self.audio.write_bytes(b"fixture")
+        self.audio.with_suffix(".srt").write_text("00:01.101 --> 00:02.207\ntext")
+        with patch.object(self.pipeline, "run", side_effect=AssertionError):
+            doc = self.pipeline.local(self.audio, prefer_subtitles=True)
+        self.assertEqual(doc.cues, [Cue(1, 1101, 2207, "text")])
+        self.assertEqual(doc.audio, self.audio)
+        self.assertIsNone(doc.model)
+
     def test_douyin_redirect_rejects_foreign(self):
-        from subtitles import resolve_short
-        from urllib.error import HTTPError
-        from email.message import Message
-        for target,expected in [("https://www.iesdouyin.com/share/video/7722064203745479972","https://www.douyin.com/video/7722064203745479972"),("https://evil.example/video/7722064203745479972",None)]:
-            headers=Message(); headers["Location"]=target
-            with patch("subtitles.build_opener") as opener:
-                opener.return_value.open.side_effect=HTTPError("https://v.douyin.com/test/",302,"redirect",headers,None)
-                if expected: self.assertEqual(resolve_short("https://v.douyin.com/test/"),expected)
+        url = "https://v.douyin.com/test/"
+        for target, expected in [
+            ("https://www.iesdouyin.com/share/video/7722064203745479972", "https://www.douyin.com/video/7722064203745479972"),
+            ("https://evil.example/video/7722064203745479972", None),
+        ]:
+            headers = Message()
+            headers["Location"] = target
+            with patch("sources.build_opener") as opener:
+                opener.return_value.open.side_effect = HTTPError(url, 302, "redirect", headers, None)
+                if expected:
+                    self.assertEqual(resolve_short(url), expected)
                 else:
-                    with self.assertRaises(Failure): resolve_short("https://v.douyin.com/test/")
-    @unittest.skipUnless(os.environ.get("VIDEO_TRANSCRIPT_TEST_AUDIO"),"real media fixture not configured")
-    def test_real_audio(self):
-        source=Path(os.environ["VIDEO_TRANSCRIPT_TEST_AUDIO"]).resolve()
-        with tempfile.TemporaryDirectory() as tmp:
-            cmd=[sys.executable,str(SCRIPTS/"read_video.py"),"--lang","en","--project",tmp,
-                 "--link","https://www.bilibili.com/video/BV1aBC23De45?p=2","--offline"]
-            p=subprocess.run(cmd+["--file",str(source)],capture_output=True,encoding="utf-8",timeout=90)
-            self.assertEqual(p.returncode,0,p.stderr)
-            data=json.loads(p.stdout)
-            md=Path(data["md"])
-            audio=Path(data["audio"])
-            self.assertGreater(audio.stat().st_size,0)
-            self.assertIn("country",md.read_text(encoding="utf-8").lower())
-            self.assertGreater(data["segments"],0)
-            self.assertAlmostEqual(data["mediaSeconds"],11,delta=1)
-            hit=json.loads(subprocess.check_output(cmd,encoding="utf-8"))
-            self.assertTrue(hit["reused"])
-            self.assertEqual(hit["md"],str(md))
-            if tool("ffprobe"):
-                original=audio.stat().st_mtime_ns
-                md.unlink()
-                repaired=json.loads(subprocess.check_output(cmd,encoding="utf-8",timeout=90))
-                self.assertEqual(repaired["md"],str(md))
-                self.assertIn("country",md.read_text(encoding="utf-8").lower())
-                self.assertEqual(repaired["audio"],str(audio))
-                self.assertEqual(audio.stat().st_mtime_ns,original)
+                    with self.assertRaises(Failure):
+                        resolve_short(url)
+
+
+class Captions(unittest.TestCase):
+    def parse(self, suffix, data):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / ("captions." + suffix)
+            path.write_bytes(data if isinstance(data, bytes) else data.encode())
+            return read(path)
+
+    def test_timestamp_units_are_preserved(self):
+        cues = self.parse("json", '''{"body":[
+            {"content":"x","from":1.005,"to":1.009},
+            {"text":"y","offsets":{"from":1009,"to":1010}},
+            {"text":"z","timestamps":{"from":"01:02:03,4","to":"01:02:03.405"}}
+        ]}''')
+        self.assertEqual(cues, [Cue(1, 1005, 1009, "x"), Cue(2, 1009, 1010, "y"), Cue(3, 3723400, 3723405, "z")])
+        for cue in cues:
+            self.assertIs(type(cue.start), int)
+            self.assertIs(type(cue.end), int)
+        self.assertEqual(cues[2].label, "01:02:03.400 --> 01:02:03.405")
+
+    def test_missing_times_are_never_invented(self):
+        text = "Transcript\n00:01.111 First\n00:01.111 Second\n00:05 Third"
+        self.assertEqual(self.parse("txt", text), [
+            Cue(1, 1111, None, "First"), Cue(2, 1111, None, "Second"), Cue(3, 5000, None, "Third")])
+        self.assertEqual(self.parse("txt", "plain"), [Cue(1, None, None, "plain")])
+        self.assertEqual(self.parse("json", '[{"text":"x","start":3.4}]'), [Cue(1, 3400, None, "x")])
+
+    def test_invalid_data_not_silently_accepted(self):
+        for data in (b'[{"text":"A\xffB"}]', '[{"text":"x","start":NaN}]',
+                     '[{"text":"x","offsets":{"from":5,"to":4}}]'):
+            with self.assertRaises(Failure):
+                self.parse("json", data)
+        with self.assertRaises(Failure):
+            self.parse("srt", "00:62:01,001 --> 01:00:01,003\ntext")

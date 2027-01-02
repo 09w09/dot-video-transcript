@@ -11,17 +11,19 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-from subtitles import Failure, source, video_id
+from core import Failure
+from runtime import default_project
+from sources import source, video_id
+
+SITES = ("Bilibili", "YouTube", "Douyin", "Local")
 
 
 def project_root(value):
     if value:
         return Path(os.path.abspath(Path(value).expanduser()))
-    configured = Path(__file__).resolve().parent.parent / "project-root"
-    if configured.is_file() and not configured.is_symlink():
-        default = Path(configured.read_text(encoding="utf-8").strip())
-        if default.is_absolute():
-            return default
+    configured = default_project()
+    if configured:
+        return configured
     if Path.cwd().name == "Transcript":
         return Path.cwd()
     sibling = Path(__file__).resolve().parents[3] / "Transcript"
@@ -53,13 +55,22 @@ def component(value):
 
 
 def published(meta):
-    try:
-        return datetime.fromtimestamp(meta['timestamp'], timezone(timedelta(hours=8))).date().isoformat()
-    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+    """Keep the archive's UTC+8 calendar day and never expand a date to midnight."""
+    for name in ("release_timestamp", "timestamp"):
         try:
-            return datetime.strptime(meta['upload_date'], '%Y%m%d').date().isoformat()
-        except (KeyError, TypeError, ValueError):
-            return None
+            value = meta.get(name)
+            if type(value) in (int, float):
+                return datetime.fromtimestamp(value, timezone(timedelta(hours=8))).isoformat()
+        except (ValueError, OverflowError, OSError):
+            continue
+    for name in ("release_date", "upload_date"):
+        value = meta.get(name)
+        if re.fullmatch(r"[0-9]{8}", str(value)):
+            try:
+                return datetime.strptime(str(value), "%Y%m%d").date().isoformat()
+            except ValueError:
+                continue
+    return None
 
 
 def safe_path(root, *parts):
@@ -75,7 +86,7 @@ def usable(path):
 
 
 @contextmanager
-def writing(root):
+def writing(root, *, jobs=False):
     """Serialize writers without leaving a lock file or blocking ordinary reads."""
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     ignore = safe_path(root, ".gitignore")
@@ -97,8 +108,10 @@ def writing(root):
             fcntl.flock(stream, fcntl.LOCK_EX)
         stream.seek(0)
         rules = stream.read()
-        if "/Audio/" not in rules.splitlines():
-            stream.write(("\n" if rules and not rules.endswith("\n") else "") + "/Audio/\n")
+        wanted = ["/Audio/", "/.video-transcript/"] if jobs else ["/Audio/"]
+        missing = [rule for rule in wanted if rule not in rules.splitlines()]
+        if missing:
+            stream.write(("\n" if rules and not rules.endswith("\n") else "") + "\n".join(missing) + "\n")
             stream.flush()
         yield
 
@@ -148,6 +161,11 @@ def transcript(text):
     return re.sub(r"^# [^\n]*", "", text.strip(), count=1).strip()
 
 
+def front_matter(fields):
+    lines = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
+    return f"---\n{lines}---\n"
+
+
 @dataclass
 class Entry:
     md: Path
@@ -161,33 +179,59 @@ class Entry:
                     segments=sum(line.startswith("[") for line in self.body.splitlines()))
         if usable(self.audio):
             data["audio"] = str(self.audio)
-        for field, key in (("warning", "warning"), ("whisper_backend", "whisperBackend"),
-                           ("whisper_threads", "whisperThreads")):
-            if field in self.fields:
-                data[key] = self.fields[field]
+        for field in ("backend", "model", "device", "published_at"):
+            data[field] = self.fields.get(field)
+        if self.fields.get("warning"):
+            data["warning"] = self.fields["warning"]
         return data
+
+    def needs_publication(self):
+        if "published_at" not in self.fields:
+            raise Failure("归档缺少 published_at，请先执行 migrate.py。")
+        current = self.fields["published_at"]
+        if current is None:
+            return True
+        if not isinstance(current, str):
+            raise Failure("归档 published_at 格式无效。")
+        return len(current) == 10
+
+    def update_published(self, meta):
+        value = published(meta)
+        if not value:
+            raise Failure("平台未提供可用的发布时间。")
+        current = self.fields.get("published_at")
+        if current and len(value) == 10:
+            return False
+        # Preserve every byte of the body, including manual edits and line endings.
+        raw = self.md.read_bytes()
+        pattern = re.compile(rb"(?m)^published_at:[^\r\n]*")
+        updated, count = pattern.subn(b"published_at: " + json.dumps(value).encode(), raw, count=1)
+        if not count:
+            raise Failure("无法定位发布时间字段。")
+        with staged(self.md) as out:
+            out.write_bytes(updated)
+        self.fields["published_at"] = value
+        return True
 
     def save_audio(self, pipeline, src):
         if not usable(self.audio):
             with staged(self.audio) as out:
                 pipeline.archive(src, out, identifier(self.fields["url"]))
 
-    def save_text(self, doc, aliases):
-        fields = self.fields
-        fields.update(source=doc.method, proofread=False)
-        for key, value in (("warning", doc.warning), ("whisper_backend", doc.whisper_backend),
-                           ("whisper_threads", doc.whisper_threads)):
-            if value:
-                fields[key] = value
-            else:
-                fields.pop(key, None)
+    def save_text(self, doc, aliases=()):
+        fields = dict(self.fields, source=doc.method, proofread=False,
+                      backend=doc.backend, model=doc.model, device=doc.device)
+        fields.pop("threads", None)
+        fields.pop("warning", None)
+        if doc.warning:
+            fields["warning"] = doc.warning
         if aliases:
             fields["aliases"] = sorted(set(fields.get("aliases", [])) | set(aliases))
-        self.body = "\n\n".join(f"[{c.label}] " + " ".join(c.text.splitlines()) for c in doc.cues)
-        front = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
+        body = "\n\n".join(f"[{c.label}] " + " ".join(c.text.splitlines()) for c in doc.cues)
         with staged(self.md) as out:
-            out.write_text(f"---\n{front}---\n\n# {fields['title']}\n\n## 逐字稿\n\n{self.body}\n",
+            out.write_text(f"{front_matter(fields)}\n# {fields['title']}\n\n## 逐字稿\n\n{body}\n",
                            encoding="utf-8", newline="\n")
+        self.fields, self.body = fields, body
 
 
 class Archive:
@@ -197,7 +241,7 @@ class Archive:
         self.root = root
         self.index = {}  # Per invocation only. Markdown remains the source of truth.
 
-    def local_source(self, file):
+    def local_source(self, file, pipeline):
         # Passing a mirrored track directly must not create a second Local entry.
         if file.is_relative_to(self.root / "Audio") and file.suffix.lower() == ".m4a":
             parts = file.relative_to(self.root / "Audio").with_suffix(".md").parts
@@ -208,6 +252,10 @@ class Archive:
                         key = identifier(header(stream).get("url"))
                     if key and platform(key) == parts[0]:
                         return key
+                key = identifier(pipeline.audio_key(file))
+                if key and platform(key) == parts[0]:
+                    return key
+                raise Failure("无法确定归档音频标识。请使用 --link 关联原视频。")
         return local_key(file)
 
     def _files(self, folder, pattern):
@@ -218,8 +266,7 @@ class Archive:
                         if usable(path):
                             yield path
 
-    def _index(self, site):
-        index = {}
+    def records(self, site):
         for md in self._files(safe_path(self.root, site), "*.md"):
             try:
                 with md.open(encoding="utf-8-sig") as stream:
@@ -229,12 +276,27 @@ class Archive:
             key = identifier(fields.get("url"))
             if not key or platform(key) != site:
                 continue
-            index.setdefault(video_id(key), md)
+            yield key, md, fields
+
+    def _index(self, site):
+        index = {}
+        for key, md, fields in self.records(site):
+            canonical = video_id(key)
+            if canonical in index and index[canonical] != md:
+                index[canonical] = None
+            else:
+                index[canonical] = md
             if site == "Douyin" and isinstance(fields.get("aliases"), list):
                 for alias in fields["aliases"]:
                     if isinstance(alias, str) and alias.startswith("https://v.douyin.com/"):
                         index.setdefault(alias, md)
         return index
+
+    def keys(self, author=None):
+        for site in SITES:
+            for key, _, fields in self.records(site):
+                if author is None or fields.get("author") == author:
+                    yield key
 
     def _entry(self, md, fields, body=""):
         audio = safe_path(self.root, "Audio", *md.relative_to(self.root).with_suffix(".m4a").parts)
@@ -244,12 +306,17 @@ class Archive:
         site = platform(key)
         if refresh or site not in self.index:
             self.index[site] = self._index(site)
-        md = self.index[site].get(video_id(key))
-        if not md:
+        identity = video_id(key)
+        if identity not in self.index[site]:
             return None
+        md = self.index[site][identity]
+        if md is None:
+            raise Failure(f"存在重复归档，请先核对 {identity}")
         with md.open(encoding="utf-8-sig") as stream:
             fields = header(stream)
             body = transcript(stream.read())
+        if not identifier(fields.get("url")):
+            raise Failure(f"文稿缺少有效标识 {md}")
         fields.setdefault("title", md.stem)
         return self._entry(md, fields, body)
 
@@ -267,7 +334,7 @@ class Archive:
                 continue
             date, _, title = md.stem.partition(" ")
             fields = dict(title=title or md.stem, author=md.parent.name, platform=site, url=key,
-                          date=None if date == "Unknown" else date, language="und", tags=[])
+                          published_at=None if date == "Unknown" else date, language="und", tags=[])
             return Entry(md, audio, fields)
         return None
 
@@ -275,11 +342,11 @@ class Archive:
         site = platform(key)
         meta = doc.metadata or {}
         author = meta.get("uploader") or meta.get("channel") or "Unknown"
-        date = published(meta)
+        when = published(meta)
         title = " ".join(doc.title.splitlines())
         folder = safe_path(self.root, site, component(author))
-        stem = component(f"{date or 'Unknown'} {title}")
-        fields = dict(title=title, author=author, platform=site, url=key, date=date,
+        stem = component(f"{when[:10] if when else 'Unknown'} {title}")
+        fields = dict(title=title, author=author, platform=site, url=key, published_at=when,
                       language=meta.get("language") or "und", tags=[])
         # Never attach an unrelated, unidentified audio file by title alone.
         for suffix in ("", "-" + hashlib.sha256(key.encode()).hexdigest()[:12]):

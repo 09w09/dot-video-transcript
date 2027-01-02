@@ -1,49 +1,64 @@
 # Video Transcript
 
-Prepare timestamped transcripts for ChatGPT Dot using local Whisper or existing subtitles, then ask follow-up questions. Supports Bilibili, YouTube, local media and subtitles. Douyin support is experimental. Runs on macOS and Linux, including Dot cloud computers. Windows runtime testing is pending.
+Prepare timestamped Markdown transcripts for search and follow-up questions in ChatGPT Dot. Import Bilibili, YouTube, local media or captions. Douyin support is experimental. Each video has one transcript and, when available, one archived audio track. Changing models leaves existing transcripts intact.
 
-[简体中文](README.md) · [CLI in Chinese](docs/cli.md) · [Development](CONTRIBUTING.md)
+[中文](README.md) · [CLI and archive format in Chinese](docs/cli.md) · [Development](CONTRIBUTING.md)
 
-## Install
+## Deploy
 
-Install Python 3.10+ and download or clone this repository. Online retrieval uses [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation), audio archiving uses [FFmpeg](https://ffmpeg.org/download.html), and local speech recognition also needs [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) and a GGML model. Add the executables to PATH. On macOS you can use Homebrew.
-
-```sh
-brew install python yt-dlp ffmpeg whisper-cpp
-```
-
-Run the installer from the repository root. On Windows, use `python` in place of `python3`.
+Run either installation command from the repository root with Python 3.10+. On Windows, use `python` in place of `python3`.
 
 ```sh
-python3 install.py --setup
+python3 install.py --backend whisper --model small --project ../Transcript
+python3 install.py --backend qwen3-asr --model 0.6b
+python3 install.py --check
 ```
 
-Setup checks dependencies, downloads and verifies the multilingual Whisper small model (~465 MiB), and installs the Skill in `~/.agents/skills/video-transcript`. Set `--skills-dir` to choose another parent directory. For subtitles alone, run `python3 install.py --offline` without extra tools or models.
+| Backend | Models | Timing source |
+|---|---|---|
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · `whisper` | `small`, `large-v3`, `large-v3-turbo` | Original millisecond offsets from whisper-cli |
+| [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) · `qwen3-asr` | `0.6b`, `1.7b` | Shared Qwen3-ForcedAligner-0.6B |
 
-The CLI selects the thread count automatically and tries GPU acceleration when available. Run `python3 install.py --check` to inspect the plan. The JSON result reports `whisperBackend` when known. Use `--device cpu` or `--threads N` with `read_video.py` to override the defaults.
+The installer detects the platform, GPU and VRAM. It provisions missing yt-dlp, FFmpeg and ffprobe tools and downloads the selected weights. Whisper runs as a native executable. Qwen uses a separate Python 3.12 environment. Allow network access and several GB of free disk space for a fresh install. Without uv, Python needs venv and pip to bootstrap it. Building a missing whisper-cli requires Git, CMake and a C++ compiler, plus the appropriate GPU toolchain for acceleration.
+
+A real speech test verifies text and timestamps before publishing the skill to `~/.agents/skills/video-transcript`. Choose a different parent with `--skills-dir ~/.codex/skills`. The first successful deployment sets the default. Subsequent installations change it only with `--set-default`. Reading existing transcripts and importing captions work directly from the source tree without models.
+
+**Migrate older archives once.** This offline operation converts Markdown metadata and timestamp labels, preserving the original text and audio. Unknown end times and model variants remain unknown. Add `--dry-run` for a preview.
+
+```sh
+python3 video-transcript/scripts/migrate.py --project ../Transcript
+```
 
 ## Use
 
-> Use the video-transcript Skill whenever I send a video link. Check the archive first and tell me when the timestamped transcript is ready for questions. Do not create a Codex task.
-
-You can also import the [sample subtitles](examples/demo.srt), process a single URL or archive a batch from the repository root.
+Send Dot a video link or ask it to “Set Qwen3-ASR 0.6B as my default”, “Use Large-v3-Turbo on the GPU for this new video”, or “Retranscribe and replace all transcripts by this author with Small”. The script handles the entire batch.
 
 ```sh
-python3 video-transcript/scripts/read_video.py --file examples/demo.srt --offline
+python3 video-transcript/scripts/read_video.py --set-default --model 0.6b --device auto
 python3 video-transcript/scripts/read_video.py --link "https://www.bilibili.com/video/BV1qp4y137jL"
-python3 video-transcript/scripts/read_video.py --batch links.txt --project ../Transcript
+python3 video-transcript/scripts/read_video.py --file recording.mp4 --model small --device cpu
+python3 video-transcript/scripts/read_video.py --file examples/demo.srt
+python3 video-transcript/scripts/read_video.py --batch links.txt
 ```
 
-Use one URL per line in a UTF-8 batch file or repeat `--link`. Both modes deduplicate by video ID and treat Bilibili parts separately. Standalone local files are identified by content. Batch results are a JSON array in input order. A failed item includes `error` and the command exits with a nonzero status after processing the remaining items. With `--agent`, stdout contains one absolute Markdown path per successful item.
+A hit returns the original model and device even when a different model was requested. New links use the selected ASR. Add `--prefer-subtitles` to try platform or companion captions first. The default `auto` prefers GPU acceleration. Explicit `gpu` fails if acceleration is unavailable. JSON results and Markdown record the actual `backend`, `model` and `device`, with `null` for unknown values. Use `--offline` to prohibit network access. Local imports are always offline.
 
-## Archive
+## Maintain the archive
 
-The archive is the only permanent store for transcripts and audio. Set `--project` or `VIDEO_TRANSCRIPT_PROJECT` to choose its location. To configure the installed Skill, run `python3 install.py --offline --project ../Transcript`. Without an explicit setting, the CLI uses the current directory if named `Transcript`, then an existing `Transcript` next to the source repository, then `~/Transcript`.
+**`--retranscribe` overwrites manual edits.** It reads only archived M4A audio and skips downloads and subtitles. Each successful transcription atomically replaces the original Markdown without a backup. Failures preserve the original and are recorded while the batch continues. Append `--resume` to the same command to retry unfinished items. Publication updates only request platform metadata.
 
-- Transcripts live at `platform/author/YYYY-MM-DD title.md`. Audio mirrors that path at `Audio/platform/author/YYYY-MM-DD title.m4a`. The archive's `.gitignore` excludes `/Audio/`.
-- Complete entries are read directly, preserving manual edits. If only audio is missing, the CLI tries to fetch it when online. Identifiable archived audio can also be used to regenerate missing transcripts.
-- Use `--offline` to prohibit network access. Explicitly passing `--transcribe` rewrites the transcript in place and can overwrite manual corrections.
+```sh
+python3 video-transcript/scripts/read_video.py --retranscribe --link "https://www.bilibili.com/video/BV1qp4y137jL" --model small
+python3 video-transcript/scripts/read_video.py --retranscribe --author "Author name" --model 0.6b
+python3 video-transcript/scripts/read_video.py --retranscribe --all --model small
+python3 video-transcript/scripts/read_video.py --retranscribe --all --model small --resume
+python3 video-transcript/scripts/read_video.py --update-published --all
+```
 
-Files stay on the selected computer and do not automatically sync across devices. Only process authorized media. The CLI does not read browser cookies or bypass platform restrictions. ChatGPT may process text read by Dot. Speech recognition can make mistakes.
+Transcripts live at `Platform/Author/YYYY-MM-DD Title.md` with matching tracks under `Audio/`. Set the archive root with `--project`, `VIDEO_TRANSCRIPT_PROJECT` or the installer's `--project`. Checkpoints and failures go under `.video-transcript/` in the archive. Batch input is UTF-8 with one link per line. A nonzero exit code indicates failures. If a transcript lacks audio, pair an authorized media file with the original URL using `--file MEDIA --link URL` before resuming.
+
+The `published_at` field stores an ISO 8601 timestamp with UTC+08:00 offset when available, or just the published date. Segments retain the observed endpoints, for example `[00:00:01.230 --> 00:00:03.450]`. Plain text without timing uses paragraph numbers.
+
+Process only authorized content. The program does not read browser cookies or bypass platform restrictions. Files stay on the execution host. ChatGPT may process text read by Dot. Check important statements against the original audio.
 
 [MIT License](LICENSE)

@@ -28,9 +28,7 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    env:
-      VIDEO_TRANSCRIPT_DEVICE: cpu
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
         with:
@@ -38,16 +36,18 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - if: runner.os == 'macOS'
-        run: brew install ffmpeg
-      - name: Compile pinned whisper.cpp CPU build
-        shell: bash
-        run: |
-          git clone https://github.com/ggml-org/whisper.cpp.git whisper-test
-          git -C whisper-test checkout c331e9ca30b539cb5104150cabd654b6d6cd011c
-          cmake -S whisper-test -B whisper-build -DGGML_METAL=OFF -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF
-          cmake --build whisper-build --config Release --target whisper-cli --parallel 4
-      - name: Download verified test model and run real speech checks
-        run: python tests/run_real_audio.py
+      - name: Deploy Whisper Small and test real speech and recovery
+        run: python tests/run_real_audio.py --model small --device cpu
+  qwen:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Deploy Qwen3-ASR and test real speech with ForcedAligner
+        run: python tests/run_real_audio.py --model 0.6b --device cpu
