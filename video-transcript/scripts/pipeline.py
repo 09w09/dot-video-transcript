@@ -97,6 +97,7 @@ class Document:
     warning: str | None = None
     whisper_backend: str | None = None
     whisper_threads: int | None = None
+    metadata: dict | None = None
 
 
 class Pipeline:
@@ -230,12 +231,15 @@ class Pipeline:
             name,_,_=whisper_config(self.device,self.threads)
             if not readable_model(self.model) or not tool("ffmpeg") or not tool(name):
                 raise Failure("需要 FFmpeg、whisper-cli 和本地 ggml 模型，请运行 --check。")
+        def annotated(doc):
+            doc.metadata={k:meta[k] for k in ("uploader","channel","timestamp","upload_date","language") if k in meta}
+            return doc
         if direct:
             check_tools()
-            meta=metadata(fetch(audio_args+["--no-simulate","--print","after_move:%(.{title,duration})j"],600))
-            return self.transcribe(audio(),meta["title"],True,meta.get("duration"))
+            meta=metadata(fetch(audio_args+["--no-simulate","--print","after_move:%(.{title,uploader,channel,timestamp,upload_date,language,duration})j"],600))
+            return annotated(self.transcribe(audio(),meta["title"],True,meta.get("duration")))
         self.report("yt-dlp · 读取单条视频信息")
-        meta=metadata(fetch(["--simulate","--write-subs","--write-auto-subs","--print","%(.{title,duration,language,subtitles,automatic_captions})j"]))
+        meta=metadata(fetch(["--simulate","--write-subs","--write-auto-subs","--print","%(.{title,uploader,channel,timestamp,upload_date,language,duration,subtitles,automatic_captions})j"]))
         track=select_track(meta,self.lang)
         if track and not self.force:
             code,auto=track
@@ -246,10 +250,10 @@ class Pipeline:
                 doc=Document(meta["title"],"平台字幕 · "+code,read(sub),meta.get("duration"))
                 try: doc.audio=download()
                 except (Failure,subprocess.TimeoutExpired) as exc: doc.warning="已取得字幕，但无法保存音轨。"+str(exc)
-                return doc
+                return annotated(doc)
             except (Failure,subprocess.TimeoutExpired) as exc: self.report("字幕不可用，改试音轨。"+str(exc))
         check_tools()
-        return self.transcribe(download(),meta["title"],True,meta.get("duration"))
+        return annotated(self.transcribe(download(),meta["title"],True,meta.get("duration")))
 
 
 def select_track(meta,lang):

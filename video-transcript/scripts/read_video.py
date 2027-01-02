@@ -14,6 +14,7 @@ import tempfile
 import time
 import uuid
 
+from project import publish
 from pipeline import DEFAULT_MODEL, Pipeline, readable_model, tool, whisper_config
 from subtitles import Failure, Cue, source, jump, matching, timestamp, resolve_short
 
@@ -119,6 +120,7 @@ def save(doc,root,link,key,start,pipeline,aliases=()):
     if folder.exists() or folder.is_symlink(): folder=root/(name+"-"+uuid.uuid4().hex[:8])
     folder.mkdir(mode=0o700)
     info={"schemaVersion":SCHEMA_VERSION,"title":title,"method":doc.method,"segments":len(cues),"key":key,"cached":False}
+    if doc.metadata: info["metadata"]=doc.metadata
     if link: info["source"]=link
     if aliases: info["aliases"]=list(aliases)
     if doc.duration is not None: info["mediaSeconds"]=doc.duration
@@ -168,6 +170,7 @@ def main():
     start=time.monotonic()
     parser=argparse.ArgumentParser(description="Dot 视频逐字稿：Mac / Linux / Windows")
     for k in ("link","file","folder","output","model"): parser.add_argument("--"+k)
+    parser.add_argument("--project",default=os.environ.get("VIDEO_TRANSCRIPT_PROJECT"),help="Markdown 和音频归档根目录")
     parser.add_argument("--lang",choices=("auto","zh","en","ja","ko"),default="auto")
     devices=("auto","cpu","gpu")
     parser.add_argument("--device",choices=devices,default=os.environ.get("VIDEO_TRANSCRIPT_DEVICE","auto"),help="选择 Whisper 计算设备")
@@ -188,7 +191,17 @@ def main():
     offline=a.offline or file is not None
     explicit=link is not None and file is not None
     folder=Path(a.folder).expanduser().absolute() if a.folder else Path.cwd()
+    project=Path(a.project).expanduser().absolute() if a.project else None
+    if not project and not a.output and link:
+        repo=Path(__file__).resolve().parent.parent.parent
+        for candidate in (Path.cwd(), repo.parent/"Transcript"):
+            if (candidate.name=="Transcript" and not candidate.is_symlink()
+                    and (candidate/".git").exists() and (candidate/".gitignore").is_file()):
+                project=candidate
+                break
     def emit(data,cached=False):
+        if project and link:
+            publish(project,data)
         if cached: data.update(cached=True,elapsedSeconds=round(time.monotonic()-start,4))
         if a.agent:
             if data.get("warning"): log("警告："+data["warning"])
@@ -235,6 +248,7 @@ def main():
                 if doc is None:
                     if offline: raise Failure(miss)
                     doc=p.online(link,a.agent)
+            if prior and not file: doc.metadata=prior.get("metadata")
             emit(save(doc,root,link,key,start,p,aliases))
 
 

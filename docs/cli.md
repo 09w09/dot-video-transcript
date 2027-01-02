@@ -55,3 +55,19 @@ python3 video-transcript/scripts/read_video.py --check
 默认使用 `~/Movies/VideoTranscript` 和 `~/.cache/whisper/ggml-small.bin`。缓存记录为 `.record.json`，保留文件可复用。
 
 如果在线视频获取失败，改用获准使用的本地音视频或字幕；如果识别有误，使用合适模型或语言重新转录。
+
+## 归档到 Transcript
+
+```sh
+python3 video-transcript/scripts/read_video.py --project ../Transcript --link "https://www.bilibili.com/video/BV1EF1ZztEWh"
+```
+
+B 站和 YouTube 文稿保存到 `平台/作者/YYYY-MM-DD 标题.md`。有音轨时同步保存到
+`Audio/平台/作者/YYYY-MM-DD 标题.m4a`，并将 `/Audio/` 加入项目根目录的 .gitignore。
+日期优先使用北京时间，缺少时间戳时用平台上传日期。缺失的作者或日期用 Unknown。
+同链接保留已有文件（包括重新听写时），不同链接重名时追加链接摘要。
+旧缓存可用 `--offline` 导出，不额外联网。JSON 中的 projectMarkdown 和 projectAudio 指向项目副本。
+
+优先使用 `--project`，其次为环境变量 `VIDEO_TRANSCRIPT_PROJECT`。
+未指定两者且未传 `--output` 时，依次识别当前目录和源码仓库旁名为 Transcript 的目录，
+要求有 .git 和 .gitignore。未找到则仅保留原有缓存。项目副本与缓存独立，音频会占用两份空间。

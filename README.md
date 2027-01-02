@@ -60,3 +60,5 @@ https://www.bilibili.com/video/BV1qp4y137jL
 仅处理获准使用的内容，不读取浏览器 Cookie、不绕过平台限制。无法在线获取时，可使用获准处理的本机文件。语音转录可能有误。
 
 [MIT License](LICENSE)
+
+归档 Markdown 和音频到独立的 Transcript 仓库，见 [项目归档说明](docs/cli.md#归档到-transcript)。

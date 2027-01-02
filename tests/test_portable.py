@@ -43,7 +43,7 @@ class Portable(Fixture):
     def test_install(self):
         target=self.root/'skills'; p=subprocess.run([sys.executable,str(ROOT/'install.py'),'--offline','--skills-dir',str(target)],capture_output=True,encoding='utf-8',env={**os.environ,'PYTHONUTF8':'1'})
         self.assertEqual(p.returncode,0,p.stderr); installed=target/'video-transcript'; self.assertTrue((installed/'SKILL.md').is_file()); self.assertTrue((installed/'scripts/read_video.py').is_file())
-        self.assertEqual({f.name for f in (installed/'scripts').iterdir() if f.is_file()},{'read_video.py','pipeline.py','subtitles.py'})
+        self.assertEqual({f.name for f in (installed/'scripts').iterdir() if f.is_file()},{'read_video.py','pipeline.py','subtitles.py','project.py'})
         p=subprocess.run([sys.executable,str(installed/'scripts/read_video.py'),'--file',str(self.sub),'--output',str(self.lib)],capture_output=True,encoding='utf-8'); self.assertEqual(p.returncode,0,p.stderr)
 
 class Library(Fixture):
