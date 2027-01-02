@@ -50,16 +50,22 @@ def seconds(stamp):
     return out
 
 
-def read(file):
+def read(file, *, on_invalid_utf8=None):
     file = Path(file)
     if not file.is_file() or file.stat().st_size > 32 * 1024 * 1024:
         raise Failure("请导入小于 32 MB 的有效字幕文件。")
     raw = file.read_bytes()
-    try:
-        text = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig").strip()
-    except UnicodeError as exc:
-        raise Failure("请将字幕另存为 UTF-8 编码后导入。") from exc
     ext = file.suffix.lower().lstrip(".")
+    encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    try:
+        text = raw.decode(encoding).strip()
+    except UnicodeError as exc:
+        # Only caller-identified ASR JSON may contain malformed token bytes.
+        # Imported subtitles remain strict; JSON parsing still validates structure.
+        if on_invalid_utf8 is None or ext != "json" or encoding != "utf-8-sig":
+            raise Failure("请将字幕另存为 UTF-8 编码后导入。") from exc
+        text = raw.decode(encoding, errors="replace").strip()
+        on_invalid_utf8("ASR 输出含非法 UTF-8 字节，已用 � 替换，请回听核对。")
     rows = []
 
     def add(body, start=0, end=0):

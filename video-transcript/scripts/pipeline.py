@@ -209,9 +209,15 @@ class Pipeline:
             infer(name,count,gpu)
         backend=whisper_backend(self.temp/(name+".err")) if gpu else "CPU"
         if backend: self.report("Whisper · 实际后端 "+backend)
+        warning = None
+        def invalid_utf8(message):
+            nonlocal warning
+            warning = message
+            self.report(message)
+        cues = read(output, on_invalid_utf8=invalid_utf8)
         return Document(title,"在线音轨 · Whisper" if online else "本地音视频 · Whisper",
-                        read(output),duration if duration is not None else decoded,decoded,inp,
-                        whisper_backend=backend,whisper_threads=count)
+                        cues,duration if duration is not None else decoded,decoded,inp,
+                        warning=warning,whisper_backend=backend,whisper_threads=count)
 
     def _fetch(self,url,args,*,audio=False):
         host=urlsplit(url).hostname

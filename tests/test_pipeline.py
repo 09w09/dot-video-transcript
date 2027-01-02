@@ -14,6 +14,48 @@ from pipeline import Pipeline, Document, select_track, tool
 from subtitles import Cue, Failure
 
 class Routing(unittest.TestCase):
+    def test_whisper_generated_json_recovers_invalid_utf8_only_in_text(self):
+        from subtitles import read
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = root / "model.bin"
+            model.write_bytes(b"lmggfixture")
+            audio = root / "clip.m4a"
+            audio.write_bytes(b"fixture")
+            report = []
+            p = Pipeline(root, "zh", model, False, report.append, "cpu")
+            raw = b'{"transcription":[{"offsets":{"from":120,"to":800},"text":"A\xffB"},{"offsets":{"from":800,"to":1500},"text":"valid"}]}'
+            def run(name, args, timeout=None):
+                if name == "ffmpeg":
+                    stats = root / "ffmpeg.out"
+                    stats.write_text("out_time_us=2000000\n")
+                    return stats
+                (root / "speech.json").write_bytes(raw)
+            with patch.object(p, "run", side_effect=run), patch("pipeline.whisper_config", return_value=("whisper-fixture", 1, False)):
+                doc = p.transcribe(audio, "fixture")
+            self.assertEqual([(c.start, c.end, c.text) for c in doc.cues], [(0.12, 0.8, "A\ufffdB"), (0.8, 1.5, "valid")])
+            self.assertIn("UTF-8", doc.warning)
+            self.assertTrue(any("UTF-8" in msg for msg in report))
+            with self.assertRaises(Failure):
+                read(root / "speech.json")
+
+    def test_whisper_invalid_json_is_not_silently_recovered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = root / "model.bin"
+            model.write_bytes(b"lmggfixture")
+            p = Pipeline(root, "zh", model, False, lambda _: None, "cpu")
+            for raw in (b'{"transcription":[{"text":"A\xffB"', b'{"transcripti\xffn":[{"offsets":{"from":120,"to":800},"text":"valid"}]}'):
+                def run(name, args, timeout=None):
+                    if name == "ffmpeg":
+                        stats = root / "ffmpeg.out"
+                        stats.write_text("out_time_us=2000000\n")
+                        return stats
+                    (root / "speech.json").write_bytes(raw)
+                with patch.object(p, "run", side_effect=run), patch("pipeline.whisper_config", return_value=("whisper-fixture", 1, False)):
+                    with self.assertRaises(Failure):
+                        p.transcribe(root / "clip.m4a", "fixture")
+
     def test_multiline_error_retains_download_details_and_redacts_urls(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Pipeline(tmp,"auto",Path(tmp)/"model",False,lambda _:None)
