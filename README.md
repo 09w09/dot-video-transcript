@@ -31,6 +31,8 @@ python3 video-transcript/scripts/migrate.py --project ../Transcript
 
 ## 使用
 
+单条与批量复用同一个流水线：一个采集线程最多预取下一条音轨，一个消费者串行推理并原子归档。下载与推理可以重叠，不同时启动两条 ASR，也不并发发起多条下载。
+
 可以直接给 Dot 发视频链接，或说“以后默认用 Qwen3-ASR 0.6B”“这次用 Large-v3-Turbo 和 GPU 处理这个新视频”“用 Small 重新转录作者某某的全部文稿并覆盖”。脚本一次处理整批，逐项记录结果。
 
 ```sh

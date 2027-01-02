@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "video-transcript/scripts"
 sys.path.insert(0, str(SCRIPTS))
-from pipeline import Document, Pipeline
+from pipeline import Acquired, Document, Pipeline
 from project import project_root
 import read_video
 from core import Cue, Failure
@@ -22,6 +22,11 @@ def document(audio=None, text="hello"):
     return Document("A/B", "ASR", [Cue(1, 7, 1231, text)], audio=audio,
                     backend="whisper", model="large-v3", device="cpu",
                     metadata=dict(uploader="技术", upload_date="20261228", language="zh"))
+
+
+def acquired(audio):
+    doc = document(audio)
+    return Acquired(doc.title, doc.audio, doc, doc.metadata)
 
 
 def encode(src, dest, key):
@@ -67,7 +72,7 @@ class Project(unittest.TestCase):
         ignore = self.root / ".gitignore"
         ignore.write_text("*.private", encoding="utf-8")
         youtube = "https://www.youtube.com/watch?v=01234567890"
-        with patch.object(Pipeline, "online", return_value=document(self.src)) as online, \
+        with patch.object(Pipeline, "fetch_online", return_value=acquired(self.src)) as online, \
              patch.object(Pipeline, "archive", side_effect=encode):
             data = self.cli("--link", URL + "?p=2", "--link", youtube, "--link", URL + "?p=1&t=123")
         self.assertEqual(online.call_count, 3)
@@ -189,7 +194,7 @@ class Project(unittest.TestCase):
         self.audio.parent.mkdir(parents=True)
         self.audio.write_bytes(b"unknown")
         with patch.object(Pipeline, "audio_key", return_value=None), \
-             patch.object(Pipeline, "online", return_value=document(self.src)), \
+             patch.object(Pipeline, "fetch_online", return_value=acquired(self.src)), \
              patch.object(Pipeline, "archive", side_effect=encode):
             data = self.cli()
         self.assertNotEqual(data["audio"], str(self.audio))

@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from threading import Event
+import time
 from urllib.parse import urlsplit
 
 import asr
@@ -31,12 +33,24 @@ class Document:
     device: str | None = None
 
 
+@dataclass
+class Acquired:
+    """Downloaded/local audio or already-read subtitles, before ASR and archive writes."""
+    title: str
+    audio: Path | None = None
+    document: Document | None = None
+    metadata: dict | None = None
+    duration: int | None = None
+    warning: str | None = None
+
+
 class Pipeline:
-    def __init__(self, temp, spec: Spec, lang="auto", report=lambda _: None):
+    def __init__(self, temp, spec: Spec, lang="auto", report=lambda _: None, cancel=None):
         self.temp = Path(temp).absolute()
         self.spec = spec
         self.lang = lang
         self.report = report
+        self.cancel = cancel if cancel is not None else Event()
 
     def run(self, name, args, timeout=None):
         exe = tool(name)
@@ -53,8 +67,27 @@ class Pipeline:
         out = self.temp / (name + ".out")
         err = self.temp / (name + ".err")
         with out.open("wb") as stdout, err.open("wb") as stderr:
-            proc = subprocess.run([exe, *map(str, args)], cwd=self.temp, env=env, stdin=subprocess.DEVNULL,
-                                  stdout=stdout, stderr=stderr, timeout=timeout)
+            command = [exe, *map(str, args)]
+            deadline = time.monotonic() + timeout if timeout is not None else None
+            with subprocess.Popen(command, cwd=self.temp, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=stdout, stderr=stderr) as proc:
+                try:
+                    while True:
+                        if self.cancel.is_set():
+                            raise Failure("任务已停止。")
+                        remaining = deadline - time.monotonic() if deadline is not None else .2
+                        if remaining <= 0:
+                            raise subprocess.TimeoutExpired(command, timeout)
+                        try:
+                            proc.wait(timeout=min(.2, remaining))
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
+                except BaseException:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait()
+                    raise
         if proc.returncode:
             # Keep multiline diagnostics, hiding signed URLs.
             reason = re.sub(r"https?://\S+", "[链接]", err.read_text(encoding="utf-8", errors="replace")).strip()
@@ -94,19 +127,19 @@ class Pipeline:
                 out.unlink(missing_ok=True)
         self.run("ffmpeg", [*args, "-c:a", "aac", "-b:a", "128k", out])
 
-    def local(self, file, *, prefer_subtitles=False):
+    def fetch_local(self, file, *, prefer_subtitles=False):
         if not file.is_file():
             raise Failure("找不到本地文件。")
         if file.suffix.lower().lstrip(".") in TYPES:
-            return Document(file.stem, "本地文稿", read(file))
+            return Acquired(file.stem, document=Document(file.stem, "本地文稿", read(file)))
         for ext in FORMATS if prefer_subtitles else ():
             sub = file.with_suffix("." + ext)
             if sub.is_file() and not sub.is_symlink():
                 try:
-                    return Document(file.stem, "同名字幕", read(sub), audio=file)
+                    return Acquired(file.stem, audio=file, document=Document(file.stem, "同名字幕", read(sub)))
                 except Failure as exc:
                     self.report(f"忽略无效同名字幕 {sub.name}。{exc}")
-        return self.transcribe(file, file.stem)
+        return Acquired(file.stem, audio=file)
 
     def prepare_audio(self, inp):
         """Return a mono 16 kHz PCM file and the decoded duration in milliseconds."""
@@ -186,7 +219,7 @@ class Pipeline:
                 return Document(title, "平台字幕 · " + code, read(path))
         raise Failure("未收到字幕文件。")
 
-    def online(self, url, *, prefer_subtitles=False):
+    def fetch_online(self, url, *, prefer_subtitles=False):
         meta = self.metadata(url, video=True, captions=prefer_subtitles)
         track = select_track(meta, self.lang) if prefer_subtitles else None
         doc = None
@@ -195,16 +228,34 @@ class Pipeline:
                 doc = self._captions(url, meta["title"], *track)
             except (Failure, subprocess.TimeoutExpired) as exc:
                 self.report("字幕不可用，改试音轨。" + str(exc))
+        warning = None
+        audio = None
+        try:
+            audio = self.download_audio(url)
+        except (Failure, subprocess.TimeoutExpired) as exc:
+            if doc is None:
+                raise
+            warning = "已取得字幕，但无法保存音轨。" + str(exc)
+        duration = milliseconds(meta["duration"]) if meta.get("duration") is not None else None
+        return Acquired(meta["title"], audio, doc,
+                        {k: v for k, v in meta.items() if k not in ("subtitles", "automatic_captions")},
+                        duration, warning)
+
+    def finish(self, acquired):
+        """Only the consumer calls ASR; subtitle imports use the same output path."""
+        doc = acquired.document
         if doc is None:
-            doc = self.transcribe(self.download_audio(url), meta["title"])
-        else:
-            try:
-                doc.audio = self.download_audio(url)
-            except (Failure, subprocess.TimeoutExpired) as exc:
-                doc.warning = "已取得字幕，但无法保存音轨。" + str(exc)
-        if meta.get("duration") is not None:
-            doc.duration = milliseconds(meta["duration"])
-        doc.metadata = {k: v for k, v in meta.items() if k not in ("subtitles", "automatic_captions")}
+            if acquired.audio is None:
+                raise Failure("未取得可用音轨或字幕。")
+            doc = self.transcribe(acquired.audio, acquired.title)
+        if acquired.audio is not None:
+            doc.audio = acquired.audio
+        if acquired.metadata is not None:
+            doc.metadata = acquired.metadata
+        if acquired.duration is not None:
+            doc.duration = acquired.duration
+        if acquired.warning:
+            doc.warning = "；".join(v for v in (doc.warning, acquired.warning) if v)
         return doc
 
 

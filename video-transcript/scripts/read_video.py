@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Prepare a transcript, or explicitly maintain a selection of existing entries."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Event
 
 from core import Failure
 from jobs import run_jobs, save_document
-from pipeline import Pipeline
+from pipeline import Acquired, Pipeline
 from project import Archive, identifier, project_root, usable, writing
 import runtime
 from sources import resolve_short, source, video_id
@@ -25,51 +29,28 @@ def log(text):
 def acquire(pipeline, key, entry, args, subtitle):
     file = args.file
     if file and file.suffix.lower().lstrip(".") in TYPES:
-        return pipeline.local(file)
+        return pipeline.fetch_local(file)
     if entry and usable(entry.audio):
-        return pipeline.transcribe(entry.audio, entry.fields["title"])
+        return Acquired(entry.fields["title"], audio=entry.audio)
     if file:
-        return pipeline.local(file, prefer_subtitles=args.prefer_subtitles)
+        return pipeline.fetch_local(file, prefer_subtitles=args.prefer_subtitles)
     if subtitle:
         try:
-            return pipeline.local(subtitle)
+            return pipeline.fetch_local(subtitle)
         except Failure:
             if args.offline:
                 raise
     if args.offline:
         raise Failure("离线模式下未找到匹配文稿、字幕或归档音频。未联网。")
-    return pipeline.online(key, prefer_subtitles=args.prefer_subtitles)
+    return pipeline.fetch_online(key, prefer_subtitles=args.prefer_subtitles)
 
 
-def process(archive, key, aliases, args, pipeline):
-    media = args.file if args.file and args.file.suffix.lower().lstrip(".") not in TYPES else None
-    entry = archive.find(key)
-    if entry and entry.body and (usable(entry.audio) or not media):
-        return entry.result(reused=True)
-
-    subtitle = matching(key, args.folder) if not args.file and args.folder else None
-    if args.offline and not args.file and not subtitle:
-        prior = entry or archive.orphan(key, pipeline)
-        if not prior or not usable(prior.audio):
-            raise Failure("离线模式下未找到匹配文稿、字幕或归档音频。未联网。")
-    with writing(archive.root):
-        # Another writer may have completed the same video while we waited.
-        entry = archive.find(key, refresh=True)
-        if entry and entry.body:
-            data = entry.result(reused=True)
-            if media and "audio" not in data:
-                try:
-                    entry.save_audio(pipeline, media)
-                    data["audio"] = str(entry.audio)
-                except (Failure, OSError, subprocess.SubprocessError) as exc:
-                    data["warning"] = (data.get("warning", "") + " 补齐音轨失败。" + str(exc)).strip()
-            return data
-        entry = entry or archive.orphan(key, pipeline, args.file)
-        doc = acquire(pipeline, key, entry, args, subtitle)
-        entry = entry or archive.new(key, doc)
-        if doc.audio:
-            entry.save_audio(pipeline, doc.audio)
-        return save_document(entry, doc, aliases)
+@dataclass
+class Work:
+    key: str
+    aliases: list
+    pipeline: Pipeline
+    acquired: Acquired | None = None
 
 
 def identify(raw, args, archive, pipeline):
@@ -79,7 +60,7 @@ def identify(raw, args, archive, pipeline):
     if not link:
         raise Failure("请提供 B 站、YouTube 或抖音单条视频的完整地址。")
     if link.startswith("https://v.douyin.com/"):
-        entry = archive.find(link)
+        entry = archive.find(link, refresh=True)
         if entry:
             return identifier(entry.fields["url"]), []
         if not args.offline:
@@ -87,20 +68,94 @@ def identify(raw, args, archive, pipeline):
     return link, []
 
 
+def media_input(args):
+    return args.file if args.file and args.file.suffix.lower().lstrip(".") not in TYPES else None
+
+
+def fetch(raw, args, archive, seen, pipeline):
+    """Producer: resolve, deduplicate and fetch; never run inference or write the archive."""
+    try:
+        key, aliases = identify(raw, args, archive, pipeline)
+        identity = video_id(key)
+        if identity in seen:
+            return None
+        seen.add(identity)
+        entry = archive.find(key, refresh=True)
+        media = media_input(args)
+        if entry and entry.body:
+            if usable(entry.audio) or not media:
+                return entry.result(reused=True)
+            return Work(key, aliases, pipeline)  # Consumer repairs only the missing track.
+        subtitle = matching(key, args.folder) if not args.file and args.folder else None
+        entry = entry or archive.orphan(key, pipeline, args.file)
+        if args.offline and not args.file and not subtitle and not (entry and usable(entry.audio)):
+            raise Failure("离线模式下未找到匹配文稿、字幕或归档音频。未联网。")
+        return Work(key, aliases, pipeline, acquire(pipeline, key, entry, args, subtitle))
+    except (Failure, OSError, ValueError, subprocess.SubprocessError) as exc:
+        return dict(source=raw or str(args.file), error=str(exc))
+
+
+def consume(archive, args, work):
+    """Consumer: recheck under the write lock, then recognize and archive exactly once."""
+    key, pipeline = work.key, work.pipeline
+    media = media_input(args)
+    try:
+        with writing(archive.root):
+            entry = archive.find(key, refresh=True)
+            if entry and entry.body:
+                data = entry.result(reused=True)
+                if media and "audio" not in data:
+                    try:
+                        entry.save_audio(pipeline, media)
+                        data["audio"] = str(entry.audio)
+                    except (Failure, OSError, subprocess.SubprocessError) as exc:
+                        data["warning"] = (data.get("warning", "") + " 补齐音轨失败。" + str(exc)).strip()
+                return data
+            if work.acquired is None:
+                raise Failure("待补音轨的文稿已变化，请重新执行。")
+            entry = entry or archive.orphan(key, pipeline, args.file)
+            doc = pipeline.finish(work.acquired)
+            entry = entry or archive.new(key, doc)
+            if doc.audio:
+                entry.save_audio(pipeline, doc.audio)
+            return save_document(entry, doc, work.aliases)
+    except (Failure, OSError, ValueError, subprocess.SubprocessError) as exc:
+        return dict(source=key, error=str(exc))
+
+
 def prepare(archive, args, spec):
+    """One producer and one consumer, with at most one item prefetched."""
     seen = set()
-    for raw in args.link or [None]:
+    reader = Archive(archive.root)  # Producer's read index is independent of writer's index.
+    inputs = iter(enumerate(args.link or [None]))
+    cancel = Event()
+    with tempfile.TemporaryDirectory(prefix="video-transcript-") as tmp, \
+         ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-fetch") as executor:
+        def submit():
+            item = next(inputs, None)
+            if item is None:
+                return None
+            index, raw = item
+            directory = Path(tmp) / str(index)
+            directory.mkdir()
+            pipeline = Pipeline(directory, spec, args.lang, log, cancel)
+            return directory, executor.submit(fetch, raw, args, reader, seen, pipeline)
+
+        pending = submit()
         try:
-            with tempfile.TemporaryDirectory(prefix="video-transcript-") as tmp:
-                pipeline = Pipeline(Path(tmp), spec, args.lang, log)
-                key, aliases = identify(raw, args, archive, pipeline)
-                identity = video_id(key)
-                if identity in seen:
-                    continue
-                seen.add(identity)
-                yield process(archive, key, aliases, args, pipeline)
-        except (Failure, OSError, ValueError, subprocess.SubprocessError) as exc:
-            yield dict(source=raw or str(args.file), error=str(exc))
+            while pending is not None:
+                directory, future = pending
+                work = future.result()
+                pending = submit()  # Fetch next video while this video is being recognized.
+                try:
+                    if isinstance(work, Work):
+                        yield consume(archive, args, work)
+                    elif work is not None:
+                        yield work
+                finally:
+                    shutil.rmtree(directory)
+        finally:
+            cancel.set()
 
 
 def parse_args():

@@ -1,9 +1,11 @@
 """Controlled downloads, local media routing, and source-level caption precision."""
+from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -39,6 +41,19 @@ class Routing(unittest.TestCase):
         self.assertIn("1024 bytes read, 2584951 more expected", error)
         self.assertIn("[链接]", error)
         self.assertNotIn("token=private", error)
+
+    def test_cancel_inflight_fetch_process(self):
+        marker = self.root / "started"
+        code = "from pathlib import Path; import time; Path('started').touch(); time.sleep(30)"
+        with patch("pipeline.tool", return_value=sys.executable), ThreadPoolExecutor(1) as executor:
+            task = executor.submit(self.pipeline.run, "fixture", ["-c", code])
+            deadline = time.monotonic() + 3
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertTrue(marker.exists())
+            self.pipeline.cancel.set()
+            with self.assertRaisesRegex(Failure, "任务已停止"):
+                task.result(timeout=3)
 
     def test_audio_only_download_skips_inference_and_subtitles(self):
         self.audio.write_bytes(b"fixture")
@@ -87,7 +102,7 @@ class Routing(unittest.TestCase):
         self.audio.write_bytes(b"fixture")
         with patch.object(self.pipeline, "run", return_value=self.out) as run, \
              patch("pipeline.asr.transcribe", side_effect=AssertionError):
-            doc = self.pipeline.online(URL, prefer_subtitles=True)
+            doc = self.pipeline.finish(self.pipeline.fetch_online(URL, prefer_subtitles=True))
         self.assertEqual(run.call_count, 3)
         self.assertIn("--simulate", run.call_args_list[0].args[1])
         self.assertIn("--skip-download", run.call_args_list[1].args[1])
@@ -107,7 +122,7 @@ class Routing(unittest.TestCase):
              patch.object(self.pipeline, "download_audio", return_value=self.audio), \
              patch.object(self.pipeline, "run", return_value=self.out) as run, \
              patch("pipeline.asr.transcribe", return_value=result) as infer:
-            doc = self.pipeline.online(URL)
+            doc = self.pipeline.finish(self.pipeline.fetch_online(URL))
         run.assert_called_once()
         name, args = run.call_args.args
         self.assertEqual(name, "ffmpeg")
@@ -127,7 +142,9 @@ class Routing(unittest.TestCase):
         self.audio.write_bytes(b"audio")
         with patch.object(self.pipeline, "run", return_value=self.out) as run, \
              patch.object(self.pipeline, "transcribe") as transcribe:
-            self.pipeline.online(URL)
+            acquired = self.pipeline.fetch_online(URL)
+            transcribe.assert_not_called()
+            self.pipeline.finish(acquired)
         transcribe.assert_called_once_with(self.audio, "video")
         self.assertEqual(run.call_count, 2)
         self.assertNotIn("--write-subs", run.call_args_list[0].args[1])
@@ -136,7 +153,7 @@ class Routing(unittest.TestCase):
         self.audio.write_bytes(b"fixture")
         self.audio.with_suffix(".srt").write_text("00:01.101 --> 00:02.207\ntext")
         with patch.object(self.pipeline, "run", side_effect=AssertionError):
-            doc = self.pipeline.local(self.audio, prefer_subtitles=True)
+            doc = self.pipeline.finish(self.pipeline.fetch_local(self.audio, prefer_subtitles=True))
         self.assertEqual(doc.cues, [Cue(1, 1101, 2207, "text")])
         self.assertEqual(doc.audio, self.audio)
         self.assertIsNone(doc.model)

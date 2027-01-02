@@ -31,7 +31,7 @@ python3 video-transcript/scripts/migrate.py --project ../Transcript
 
 ## Use
 
-Send Dot a video link or ask it to “Set Qwen3-ASR 0.6B as my default”, “Use Large-v3-Turbo on the GPU for this new video”, or “Retranscribe and replace all transcripts by this author with Small”. The script handles the entire batch.
+Send Dot a video link or ask it to “Set Qwen3-ASR 0.6B as my default”, “Use Large-v3-Turbo on the GPU for this new video”, or “Retranscribe and replace all transcripts by this author with Small”. The script handles the entire batch. Single-video and batch commands share one pipeline: one acquisition worker prefetches at most the next audio track while a single consumer recognizes and archives the current item. Downloads and recognition overlap without concurrent ASR or parallel video downloads.
 
 ```sh
 python3 video-transcript/scripts/read_video.py --set-default --model 0.6b --device auto

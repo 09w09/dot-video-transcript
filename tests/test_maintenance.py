@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "video-transcript/scripts"))
 from core import Cue, Failure, milliseconds, timestamp
 import migrate
-from pipeline import Document, Pipeline
+from pipeline import Acquired, Document, Pipeline
 from project import Archive, header, published
 import read_video
 import runtime
@@ -65,10 +65,11 @@ class Maintenance(unittest.TestCase):
             self.assertFalse(prefer_subtitles)
             spec = pipeline.spec
             specs.append(spec)
-            return Document("new", "ASR", [Cue(1, 30, 743, "word")], model=spec.model,
-                            backend=spec.backend, device="vulkan" if spec.device == "gpu" else "cpu")
+            doc = Document("new", "ASR", [Cue(1, 30, 743, "word")], model=spec.model,
+                           backend=spec.backend, device="vulkan" if spec.device == "gpu" else "cpu")
+            return Acquired(doc.title, document=doc)
 
-        with patch.object(Pipeline, "online", recognize):
+        with patch.object(Pipeline, "fetch_online", recognize):
             first = self.command("--link", URL)
             other = self.command("--link", OTHER, "--model", "large-v3-turbo", "--device", "gpu")
             hit = self.command("--link", OTHER)
