@@ -39,6 +39,53 @@ def readable_model(path):
     except OSError: return False
 
 
+def available_threads():
+    """Respect process affinity and the CPU quota exposed by Linux containers."""
+    count=getattr(os,"process_cpu_count",os.cpu_count)() or 1
+    if hasattr(os,"sched_getaffinity"):
+        try: count=min(count,len(os.sched_getaffinity(0)))
+        except OSError: pass
+    if sys.platform=="linux":
+        try:
+            quota,period=map(int,Path("/sys/fs/cgroup/cpu.max").read_text().split())
+            if quota>0 and period>0: count=min(count,(quota+period-1)//period)
+        except (OSError,ValueError): pass  # Includes the unlimited "max" quota.
+    return max(1,count)
+
+
+def gpu_visible():
+    # A host driver can be installed while the sandbox hides all GPU devices.
+    if sys.platform!="linux": return True
+    return any(os.access(path,os.R_OK|os.W_OK) for path in (
+        Path("/dev/nvidiactl"),Path("/dev/dxg"),*Path("/dev/dri").glob("renderD*")))
+
+
+def whisper_config(device,threads):
+    gpu=device=="gpu" or (device=="auto" and gpu_visible())
+    name="whisper-cli"
+    # An explicitly configured executable takes precedence over optional builds.
+    if not os.environ.get("VIDEO_TRANSCRIPT_WHISPER_CLI"):
+        if gpu:
+            if tool("whisper-cli-gpu"): name="whisper-cli-gpu"
+            elif device=="auto" and not tool(name): gpu=False
+        if not gpu:
+            if tool("whisper-cli-cpu"): name="whisper-cli-cpu"
+            elif not tool(name) and tool("whisper-cli-gpu"): name="whisper-cli-gpu"
+    # Whisper's decoder can slow down with too many competing threads.
+    count=threads or min(8 if gpu else 16,available_threads())
+    return name,count,gpu
+
+
+def whisper_backend(log):
+    """Report the backend actually used, even with a CPU-only whisper-cli."""
+    try: text=log.read_text(encoding="utf-8",errors="replace")
+    except OSError: return None
+    if "no GPU found" in text or "whisper_backend_init_gpu: failed to initialize" in text:
+        return "CPU"
+    match=re.search(r"whisper_backend_init_gpu: using (\S+) backend",text)
+    return match.group(1) if match else None
+
+
 @dataclass
 class Document:
     title: str
@@ -48,11 +95,14 @@ class Document:
     decoded: float | None = None
     audio: Path | None = None
     warning: str | None = None
+    whisper_backend: str | None = None
+    whisper_threads: int | None = None
 
 
 class Pipeline:
-    def __init__(self,temp,lang,model,force,report):
+    def __init__(self,temp,lang,model,force,report,device="auto",threads=None):
         self.temp=Path(temp); self.lang=lang; self.model=model; self.force=force; self.report=report
+        self.device=device; self.threads=threads
 
     def run(self,name,args,timeout=None):
         exe=tool(name)
@@ -86,8 +136,26 @@ class Pipeline:
         return out
 
     def archive(self,inp,out):
-        codec=["-c:a","copy"] if inp.suffix.lower()==".m4a" else ["-c:a","aac","-b:a","128k"]
-        self.run("ffmpeg",["-nostdin","-v","error","-protocol_whitelist","file","-i",inp,"-map","0:a:0","-vn",*codec,out])
+        source=["-v","error","-protocol_whitelist","file","-i",inp]
+        args=["-nostdin",*source,"-map","0:a:0","-vn"]
+        ext=inp.suffix.lower()
+        if ext==".m4a":
+            self.run("ffmpeg",[*args,"-c:a","copy",out])
+            return
+        if ext in (".mp4",".m4v",".mov",".mkv",".mka",".flv",".ts",".aac") and not out.exists():
+            # ffprobe is optional. Only remux the same stream we transcribed.
+            try:
+                probe=self.run("ffprobe",[*source,"-select_streams","a:0","-show_entries","stream=codec_name","-of","csv=p=0"],timeout=10)
+                aac=probe.read_bytes().strip()==b"aac"
+            except (Failure,OSError,subprocess.TimeoutExpired):
+                aac=False
+            if aac:
+                try:
+                    self.run("ffmpeg",[*args,"-c:a","copy",out])
+                    return
+                except Failure:
+                    out.unlink(missing_ok=True)
+        self.run("ffmpeg",[*args,"-c:a","aac","-b:a","128k",out])
 
     def local(self,file,title=None):
         if not file.is_file(): raise Failure("找不到本地文件。")
@@ -110,15 +178,29 @@ class Pipeline:
         stats=self.run("ffmpeg",["-nostdin","-v","error","-nostats","-progress","pipe:1","-protocol_whitelist","file","-i",inp,"-map","0:a:0","-vn","-ac","1","-ar","16000","-c:a","pcm_s16le",wav])
         m=re.findall(r"^out_time_us=(\d+)",stats.read_text(errors="replace"),re.M)
         decoded=int(m[-1])/1e6 if m else None
-        self.report("Whisper · 本机转写 "+self.model.name)
         stem=self.temp/"speech"
-        args=["-m",self.model,"-f",wav,"-l",self.lang,"-t",str(min(4,os.cpu_count() or 1)),"-mc","96","-nth","0.35","-lpt","-0.6","-oj","-of",stem]
-        # CPU is the portable default on Linux/Windows; built-in Metal remains
-        # available on Mac. Explicit opt-in uses whatever backend whisper.cpp has.
-        device=os.environ.get("VIDEO_TRANSCRIPT_DEVICE","auto")
-        if device=="cpu" or (device=="auto" and sys.platform!="darwin"): args.append("-ng")
-        self.run("whisper-cli",args)
-        return Document(title,"在线音轨 · Whisper" if online else "本地音视频 · Whisper",read(stem.with_suffix(".json")),duration if duration is not None else decoded,decoded,inp)
+        output=stem.with_suffix(".json")
+        def infer(name,count,gpu):
+            args=["-m",self.model,"-f",wav,"-l",self.lang,"-t",str(count),"-mc","96","-nth","0.35","-lpt","-0.6","-oj","-of",stem]
+            if not gpu: args.append("-ng")
+            self.report(f"Whisper · {self.model.name} · {name} · {count} 线程")
+            self.run(name,args)
+
+        name,count,gpu=whisper_config(self.device,self.threads)
+        try:
+            infer(name,count,gpu)
+        except (Failure,OSError) as exc:
+            if self.device!="auto" or not gpu: raise
+            # Retry only the inference step. Never reuse a partial GPU result.
+            self.report(f"Whisper · 加速运行失败，改用 CPU。{exc}")
+            output.unlink(missing_ok=True)
+            name,count,gpu=whisper_config("cpu",self.threads)
+            infer(name,count,gpu)
+        backend=whisper_backend(self.temp/(name+".err")) if gpu else "CPU"
+        if backend: self.report("Whisper · 实际后端 "+backend)
+        return Document(title,"在线音轨 · Whisper" if online else "本地音视频 · Whisper",
+                        read(output),duration if duration is not None else decoded,decoded,inp,
+                        whisper_backend=backend,whisper_threads=count)
 
     def online(self,url,direct):
         host=urlsplit(url).hostname
@@ -145,7 +227,8 @@ class Pipeline:
         def download():
             self.report("yt-dlp · 获取音轨"); fetch(audio_args,600); return audio()
         def check_tools():
-            if not readable_model(self.model) or not all(tool(n) for n in ("ffmpeg","whisper-cli")):
+            name,_,_=whisper_config(self.device,self.threads)
+            if not readable_model(self.model) or not tool("ffmpeg") or not tool(name):
                 raise Failure("需要 FFmpeg、whisper-cli 和本地 ggml 模型，请运行 --check。")
         if direct:
             check_tools()

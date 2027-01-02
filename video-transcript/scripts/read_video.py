@@ -14,7 +14,7 @@ import tempfile
 import time
 import uuid
 
-from pipeline import DEFAULT_MODEL, Pipeline, readable_model, tool
+from pipeline import DEFAULT_MODEL, Pipeline, readable_model, tool, whisper_config
 from subtitles import Failure, Cue, source, jump, matching, timestamp, resolve_short
 
 LIBRARY = Path.home() / "Movies/VideoTranscript"
@@ -123,6 +123,8 @@ def save(doc,root,link,key,start,pipeline,aliases=()):
     if aliases: info["aliases"]=list(aliases)
     if doc.duration is not None: info["mediaSeconds"]=doc.duration
     if doc.decoded is not None: info["decodedSeconds"]=doc.decoded
+    if doc.whisper_backend: info["whisperBackend"]=doc.whisper_backend
+    if doc.whisper_threads: info["whisperThreads"]=doc.whisper_threads
     if warnings: info["warning"]="；".join(warnings)
     md=f"# {escape(title)}\n\n{doc.method} · {len(cues)} 段" + (f" · [原视频]({link})" if link else "")
     if warnings: md+="\n\n> "+info["warning"]
@@ -148,13 +150,16 @@ def save(doc,root,link,key,start,pipeline,aliases=()):
         shutil.rmtree(folder,ignore_errors=True); raise
 
 
-def check(model):
+def check(model,device="auto",threads=None):
     missing=[]
-    for n in ("yt-dlp","ffmpeg","whisper-cli"):
+    name,count,gpu=whisper_config(device,threads)
+    for n in ("yt-dlp","ffmpeg",name):
         found=tool(n); print("✓ "+found if found else "缺少 "+n)
         if not found: missing.append(n)
     ok=readable_model(model); print("✓ "+str(model) if ok else "模型不可用 "+str(model))
     if not ok: missing.append("Whisper 模型")
+    mode=("GPU 优先" if device=="auto" else "请求 GPU") if gpu else "CPU"
+    print(f"Whisper 计划　{mode} · {count} 线程")
     print("本地字幕导入　可用")
     if missing: raise Failure("依赖未齐，仍可导入本地字幕。")
 
@@ -164,11 +169,16 @@ def main():
     parser=argparse.ArgumentParser(description="Dot 视频逐字稿：Mac / Linux / Windows")
     for k in ("link","file","folder","output","model"): parser.add_argument("--"+k)
     parser.add_argument("--lang",choices=("auto","zh","en","ja","ko"),default="auto")
+    devices=("auto","cpu","gpu")
+    parser.add_argument("--device",choices=devices,default=os.environ.get("VIDEO_TRANSCRIPT_DEVICE","auto"),help="选择 Whisper 计算设备")
+    parser.add_argument("--threads",type=int,default=os.environ.get("VIDEO_TRANSCRIPT_THREADS"),help="Whisper 线程数，默认自动选择")
     parser.add_argument("--agent",action="store_true")
     for k in ("offline","transcribe","check"): parser.add_argument("--"+k,action="store_true")
     a=parser.parse_args()
+    if a.device not in devices: parser.error("VIDEO_TRANSCRIPT_DEVICE 应为 auto、cpu 或 gpu")
+    if a.threads is not None and not 1<=a.threads<=512: parser.error("--threads 应为 1 到 512 之间的整数")
     model=Path(a.model).expanduser().absolute() if a.model else Path(os.environ.get("VIDEO_TRANSCRIPT_MODEL",str(DEFAULT_MODEL))).expanduser().absolute()
-    if a.check: return check(model)
+    if a.check: return check(model,a.device,a.threads)
     link=source(a.link) if a.link else None
     if a.link and not link: raise Failure("请提供 B 站、YouTube 或抖音单条视频的完整地址。")
     file=Path(a.file).expanduser().absolute() if a.file else None
@@ -212,7 +222,7 @@ def main():
     with lock_library(root):
         if hit(): return
         with tempfile.TemporaryDirectory(prefix="video-transcript-") as tmp:
-            p=Pipeline(tmp,a.lang,model,a.transcribe,lambda text: None if a.agent else log(text))
+            p=Pipeline(tmp,a.lang,model,a.transcribe,lambda text: None if a.agent else log(text),a.device,a.threads)
             prior=existing(key,root,True) if a.transcribe or (a.agent and not offline) else None
             if file: doc=p.local(file)
             elif prior: doc=p.local(Path(prior["audio"]),prior.get("title"))

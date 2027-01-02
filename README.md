@@ -30,6 +30,8 @@ Windows 使用 `python install.py --setup`。安装器检查依赖，下载并�
 
 云端无管理员权限时，可在用户空间安装依赖并配置绝对路径，见[命令行](docs/cli.md)。
 
+默认自动选择线程数。使用支持 GPU 的 whisper.cpp 时，程序会优先尝试显卡加速。运行 `python3 install.py --check` 查看计划配置，实际后端见转写结果中的 `whisperBackend`。[调整设备和线程数](docs/cli.md#转写性能)
+
 ## 使用
 
 第一次告诉 Dot：

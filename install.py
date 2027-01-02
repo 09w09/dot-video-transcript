@@ -27,8 +27,9 @@ def digest(path):
 
 def setup():
     sys.path.insert(0,str(SRC/"scripts"))
-    from pipeline import tool, DEFAULT_MODEL
-    missing=[name for name in ("yt-dlp","ffmpeg","whisper-cli") if not tool(name)]
+    from pipeline import tool, DEFAULT_MODEL, whisper_config
+    whisper,_,_=whisper_config(os.environ.get("VIDEO_TRANSCRIPT_DEVICE","auto"),None)
+    missing=[name for name in ("yt-dlp","ffmpeg",whisper) if not tool(name)]
     if missing: raise RuntimeError("缺少："+", ".join(missing)+"。请根据 README 安装并加入 PATH。")
     model=DEFAULT_MODEL
     if model.exists() or model.is_symlink():

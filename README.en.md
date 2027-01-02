@@ -18,6 +18,8 @@ python3 install.py --setup
 
 Use `python` on Windows. Setup checks the tools, downloads and verifies the multilingual small Whisper model (~465 MiB), and installs the Skill. Use `--offline` for subtitle-only installation, `--check` for diagnostics, or `--skills-dir` to select a discoverable directory. Default: `~/.agents/skills/video-transcript`.
 
+The default configuration chooses a thread count automatically and allows GPU acceleration with a GPU-enabled whisper.cpp build. Run `python3 install.py --check` to inspect the plan. The transcript record reports `whisperBackend` when the backend is known. Use `--device cpu` or `--threads N` with `read_video.py` to override the defaults.
+
 ## Use
 
 Ask Dot to call video-transcript on its cloud computer or your connected computer whenever you send a video URL. Prepare the transcript, confirm when ready, and answer later questions with timestamps. Prefer cached transcripts and do not create a Codex task.
